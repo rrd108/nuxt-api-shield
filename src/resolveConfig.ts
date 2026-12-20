@@ -56,6 +56,13 @@ const resolveRoute = (route: NonNullable<ModuleOptions['routes']>[number], limit
   const rule = typeof route === 'string' ? { path: route } : route
   const path = stripTrailingSlashes(rule.path)
   const pattern = rule.pattern === true
+  // The prefix match needs a '/' after the rule path, so a '/' rule (or an
+  // empty one) matched nothing and left the whole API unprotected. It is not
+  // made a catch-all: once the shield covers more than /api, '/' would reach
+  // pages and assets too.
+  if (!pattern && path === '/') {
+    throw new Error(`[nuxt-api-shield] Invalid route "${rule.path}": it would match nothing. To protect every API route, use "/api" (or leave routes empty).`)
+  }
   if (pattern) {
     const problem = patternProblem(path)
     if (problem) {

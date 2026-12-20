@@ -83,7 +83,7 @@ The first 12 requests get `200`, the 13th and every request after it get `429` u
 
 For every request the shield goes through these steps:
 
-1. **Only `/api/` paths.** Pages, assets and anything outside `/api/` are never touched.
+1. **Only API paths.** `/api` itself and everything under `/api/`. Pages, assets and other paths (`/apiv2` too) are never touched.
 2. **Skip routes.** If the path matches `skipRoutes`, the request goes through untouched.
 3. **Route rules.** The path is matched against `routes`. With no `routes` configured, every `/api/` path is protected with the global `limit`. With `routes` configured, paths that match none of them are not protected.
 4. **Client IP.** If the shield cannot find the client's IP, the request goes through without being counted. See [Requests without a client IP](#requests-without-a-client-ip).
@@ -203,7 +203,7 @@ nuxtApiShield: {
 
 Here `/api/login` allows 5 tries a minute, avatar uploads 10 a minute for all users together, and every other `/api/` route 60 a minute.
 
-A plain `path` (no `pattern: true`) matches that path and everything below it on a `/` boundary: `'/api/v2'` matches `/api/v2` and `/api/v2/users`, but not `/api/v20`. A trailing slash is ignored, so `'/api/v2/'` is the same rule as `'/api/v2'`.
+A plain `path` (no `pattern: true`) matches that path and everything below it on a `/` boundary: `'/api/v2'` matches `/api/v2` and `/api/v2/users`, but not `/api/v20`. A trailing slash is ignored, so `'/api/v2/'` is the same rule as `'/api/v2'`. A rule of `'/'` stops the build with an error: use `'/api'` as the catch-all.
 
 ### Wildcard rules
 

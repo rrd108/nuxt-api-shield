@@ -22,8 +22,9 @@ export default defineEventHandler(async (event) => {
   // variants like /%61pi/login can't skip the shield.
   const pathname = normalizePath(event)
 
-  // Check if this is an API route
-  if (!pathname.startsWith('/api/')) {
+  // Only API routes: /api itself (normalizePath has turned /api/ into /api)
+  // and everything below it, but not /apiv2
+  if (pathname !== '/api' && !pathname.startsWith('/api/')) {
     return
   }
 

@@ -101,6 +101,20 @@ describe('resolveShieldConfig', () => {
     })).not.toThrow()
   })
 
+  it('rejects a "/" Route rule, which would protect nothing, and names /api as the catch-all', () => {
+    for (const route of ['/', '//', '', { path: '/' }, { path: '/', max: 5 }]) {
+      expect(() => resolveShieldConfig({ inline: { routes: [route] } }))
+        .toThrowError(/Invalid route "[^"]*": it would match nothing\. To protect every API route, use "\/api"/)
+    }
+  })
+
+  it('keeps an /api Route rule, which matches /api itself and everything below it', () => {
+    const { config } = resolveShieldConfig({ inline: { routes: ['/api'] } })
+    expect(findBestMatchingRoute('/api', config)?.path).toBe('/api')
+    expect(findBestMatchingRoute('/api/login', config)?.path).toBe('/api')
+    expect(findBestMatchingRoute('/apiv2', config)).toBeNull()
+  })
+
   it('does not validate string routes as patterns', () => {
     expect(() => resolveShieldConfig({ inline: { routes: ['/api'] } })).not.toThrow()
   })
