@@ -51,3 +51,29 @@ export const getClientIP = (event: H3Event, options: ClientIPOptions = {}): stri
 
   return validIP(event.node.req.socket?.remoteAddress) || UNKNOWN_IP
 }
+
+let warnedUnresolvedIP = false
+
+/**
+ * Log once per process that a request reached the shield without a client IP.
+ *
+ * Such requests are not rate limited: counting them under one shared
+ * placeholder would let a single client get everyone banned.
+ */
+export const warnUnresolvedIP = (): void => {
+  if (warnedUnresolvedIP) return
+  warnedUnresolvedIP = true
+  console.warn(
+    '[nuxt-api-shield] A request reached the shield without a client IP, so it was not rate limited. '
+    + 'This happens for internal calls made during server-side rendering ($fetch or useFetch), '
+    + 'and for every request on server presets that give no client address, such as bun and deno-server. '
+    + 'To limit them, set event.context.clientAddress in a Nitro middleware that runs before the shield, '
+    + 'or run behind a proxy you trust and turn on security.trustXForwardedFor. '
+    + 'This warning is shown once per process.',
+  )
+}
+
+/** For tests only: show the warning again on the next unresolved request. */
+export const resetUnresolvedIPWarning = (): void => {
+  warnedUnresolvedIP = false
+}

@@ -23,6 +23,7 @@ When one IP address sends too many requests to an API route, Nuxt API Shield ban
 - [Storage](#storage)
 - [Cleanup tasks](#cleanup-tasks)
 - [Behind a proxy or CDN](#behind-a-proxy-or-cdn)
+- [Requests without a client IP](#requests-without-a-client-ip)
 - [Logging and fail2ban](#logging-and-fail2ban)
 - [TypeScript](#typescript)
 - [Upgrading from v1](#upgrading-from-v1)
@@ -85,8 +86,9 @@ For every request the shield goes through these steps:
 1. **Only `/api/` paths.** Pages, assets and anything outside `/api/` are never touched.
 2. **Skip routes.** If the path matches `skipRoutes`, the request goes through untouched.
 3. **Route rules.** The path is matched against `routes`. With no `routes` configured, every `/api/` path is protected with the global `limit`. With `routes` configured, paths that match none of them are not protected.
-4. **Ban check.** If the IP is banned, the request gets `429` straight away.
-5. **Counting.** The request is counted in the IP's window for that route. The window starts at the IP's first request and lasts `duration` seconds. Request number `max + 1` inside the window gets `429` and starts a ban of `ban` seconds.
+4. **Client IP.** If the shield cannot find the client's IP, the request goes through without being counted. See [Requests without a client IP](#requests-without-a-client-ip).
+5. **Ban check.** If the IP is banned, the request gets `429` straight away.
+6. **Counting.** The request is counted in the IP's window for that route. The window starts at the IP's first request and lasts `duration` seconds. Request number `max + 1` inside the window gets `429` and starts a ban of `ban` seconds.
 
 Two things to keep in mind:
 
@@ -327,6 +329,20 @@ Each proxy adds the address it received the request from to the end of `X-Forwar
 If the chosen entry is not a valid IP address, the shield falls back to the connection's IP.
 
 > **Only turn on `trustXForwardedFor` behind a proxy you control.** If the app can be reached directly, anyone can send a made-up `X-Forwarded-For` header and get a fresh counter for every request, or get someone else banned.
+
+## Requests without a client IP
+
+Some requests reach the shield with no client address at all. The shield does not rate limit them, because counting them all as one client would let one busy visitor get every other visitor banned. The first time it sees such a request, it logs one warning per server process.
+
+This happens in two cases:
+
+- **Calls made during server-side rendering.** `useFetch('/api/...')` or `$fetch('/api/...')` on the server does not make a real HTTP request. Nitro calls the route internally, usually without the visitor's address, and those calls are not limited. The visitor's own requests from the browser still are.
+- **The `bun` and `deno-server` presets.** They pass no client address to Nitro, so **no request is limited** unless the IP comes from somewhere else.
+
+To limit these requests, give the shield the client IP in one of these ways:
+
+- Run behind a proxy you control and turn on `security.trustXForwardedFor`, see [Behind a proxy or CDN](#behind-a-proxy-or-cdn). On the `bun` and `deno-server` presets this is the usual way. The `deno-deploy` preset adds the client address to `X-Forwarded-For` itself, so `trustXForwardedFor: true` with `trustedProxyHops: 1` works there.
+- Set `event.context.clientAddress` in a Nitro middleware that runs before the shield, if your setup has the client IP somewhere the shield does not look. The shield uses it before anything else.
 
 ## Logging and fail2ban
 

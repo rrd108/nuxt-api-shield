@@ -4,7 +4,8 @@ import type { ResolvedShieldConfig } from '../../../type'
 import { getRouteLimit, findBestMatchingRoute } from '../utils/routes'
 import { matchesPattern } from '../utils/patternMatcher'
 import createKey from '../utils/createKey'
-import { getClientIP } from '../utils/getClientIP'
+import { getClientIP, warnUnresolvedIP } from '../utils/getClientIP'
+import { UNKNOWN_IP } from '../utils/constants'
 import { normalizePath } from '../utils/normalizePath'
 import { checkBan } from '../utils/ban'
 import { handleRateLimit } from '../utils/rateLimit'
@@ -37,6 +38,14 @@ export default defineEventHandler(async (event) => {
 
   const shieldStorage = useStorage('shield')
   const requestIP = getClientIP(event, config.security)
+
+  // Without a client IP every such request would share one counter and one
+  // Ban. Let it through instead; this also ignores Bans older versions stored
+  // for the placeholder.
+  if (requestIP === UNKNOWN_IP) {
+    warnUnresolvedIP()
+    return
+  }
 
   // Rate limit config for this route
   const routeLimit = getRouteLimit(matchingRoute)

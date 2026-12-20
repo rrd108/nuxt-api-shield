@@ -7,11 +7,13 @@
 - Match wildcard routes segment by segment, in linear time. `*` now matches exactly one non-empty segment (so `/api/*/*/login` matches `/api/a/b/login`, and `/api/*/*/status` no longer matches `/api/orders/status`), and `**` matches segments that contain decoded line breaks.
 - Strip trailing slashes from the request path in linear time.
 - Store each counter under a fixed-length hash of the matched Route rule and the request path (`ip:<hash>-<ip>`), so the request path can no longer change the shape of a storage key.
+- Requests without a resolvable client IP (internal calls during server-side rendering) are no longer counted or banned under one shared `unKnownIP` entry. They go through, and the shield logs one warning per process naming the fix. A ban stored for `unKnownIP` by an earlier version no longer blocks anyone.
 
-#### ⚠️ Breaking Changes: stricter validation, new counter keys
+#### ⚠️ Breaking Changes: stricter validation, new counter keys, no limits without a client IP
 
 - A `*` that is only part of a segment, such as `/api/v*/login`, now stops the build. It never matched what it looked like.
 - Counters stored before the upgrade (`ip:<path>:<ip>`) are ignored, so every client starts a fresh window once. `shield:cleanIpData` removes the old counters after `ipTTL`; with the `fs` driver, the empty subdirectories they leave under `ip/` can be deleted by hand. Bans (`ban:<ip>`) are kept.
+- On the `bun` and `deno-server` presets, which give no client address, requests are no longer rate limited unless the client IP comes from a trusted proxy (`security.trustXForwardedFor`) or `event.context.clientAddress`. See [Requests without a client IP](README.md#requests-without-a-client-ip).
 - `skipRoutes` with a wildcard now get the same build-time checks as `pattern: true` routes. Too broad Skip routes (such as `/**`) and ones not starting with `/` (such as `**/health`) stop the build with an error naming the route.
 
 ## v2.0.0

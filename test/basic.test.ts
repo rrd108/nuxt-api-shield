@@ -2,6 +2,9 @@ import { fileURLToPath } from 'node:url'
 import { rm } from 'node:fs/promises'
 import { beforeEach, describe, it, expect } from 'vitest'
 import { setup, $fetch } from '@nuxt/test-utils/e2e'
+import { createStorage } from 'unstorage'
+import fsDriver from 'unstorage/drivers/fs'
+import createKey from '../src/runtime/server/utils/createKey'
 import type { ApiResponse } from './ApiResponse'
 
 // TODO get these from the config
@@ -145,5 +148,18 @@ describe('shield', async () => {
     const html = await $fetch<string>('/', { method: 'GET', retryStatusCodes: [] })
     expect(html).toContain('<div')
     expect(html).not.toContain('nuxtApiShield')
+  })
+
+  it('never counts or bans internal calls that have no client IP', async () => {
+    // A Ban on the placeholder, as older versions could store it.
+    const storage = createStorage({
+      driver: fsDriver({ base: fileURLToPath(new URL('../_testBasicShield', import.meta.url)) }),
+    })
+    await storage.setItem(createKey({ ipAddress: 'unKnownIP', prefix: 'ban' }), Date.now() + 60_000)
+
+    // limit.max is 2, so a counted 3rd call would get 429.
+    const statuses = await $fetch<number[]>('/internal-calls', { method: 'GET', retryStatusCodes: [] })
+    expect(statuses).toEqual([200, 200, 200, 200])
+    expect((await storage.getKeys('ip')).filter(key => key.endsWith('-unKnownIP'))).toEqual([])
   })
 })
