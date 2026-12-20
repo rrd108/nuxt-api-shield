@@ -1,6 +1,6 @@
 import type { LimitConfiguration } from '../../../type'
 import type { RateLimit } from '../types/RateLimit'
-import { hitRedisCounter, type RedisResolver } from './redisCounter'
+import { hitRedisCounter, setRedisBan, type RedisResolver } from './redisCounter'
 
 /** What one request did to its counter. */
 export type CounterHit = {
@@ -30,8 +30,11 @@ export type ShieldStore = {
   hitCounter: (key: string, limit: Pick<LimitConfiguration, 'max' | 'duration' | 'ban'>, now?: number) => Promise<CounterHit>
   /** The Ban's end time (ms), or null when there is none or the stored value is not a number. */
   getBan: (key: string) => Promise<number | null>
-  setBan: (key: string, until: number) => Promise<void>
-  clearBan: (key: string) => Promise<void>
+  /**
+   * Ban until `until` (ms), unless the stored Ban ends later: a Ban only ever
+   * gets longer. Returns the end time that is now stored.
+   */
+  setBan: (key: string, until: number) => Promise<number>
   /**
    * Run `task` once every earlier task for the same key has finished, so a
    * read → change → write on that key is not interleaved with another one
@@ -47,15 +50,14 @@ export type KeyValueStorage = {
   getItem: (key: string) => Promise<unknown>
   /** `ttl` is in seconds; drivers that support it delete the key once it runs out. */
   setItem: (key: string, value: unknown, opts?: { ttl?: number }) => Promise<void>
-  removeItem: (key: string) => Promise<void>
 }
 
 export type ShieldStoreOptions = {
   /**
-   * Finds keys kept on Redis. Their counters are then counted by one atomic
-   * script, so several app instances sharing the Redis cannot race each other
-   * past the limit. Other keys use the read → write below, which `withLock`
-   * makes safe inside one process only.
+   * Finds keys kept on Redis. Their counters and Bans are then written by
+   * atomic scripts, so several app instances sharing the Redis cannot race
+   * each other past the limit or shorten a Ban. Other keys use the
+   * read → write below, which `withLock` makes safe inside one process only.
    */
   redis?: RedisResolver
 }
@@ -70,6 +72,30 @@ const ttlUntil = (expiresAt: number, now: number): number =>
 export const createShieldStore = (storage: KeyValueStorage, options: ShieldStoreOptions = {}): ShieldStore => {
   // The last task queued for each key, as a promise that never rejects
   const locks = new Map<string, Promise<void>>()
+
+  const withLock: ShieldStore['withLock'] = (key, task) => {
+    const run = (locks.get(key) ?? Promise.resolve()).then(task)
+    // The next task waits for this one whether it succeeded or failed, so
+    // one failing request does not block the key for good.
+    const tail = run.then(() => {}, () => {})
+    locks.set(key, tail)
+    // Drop the key once no newer task has queued behind this one
+    void tail.then(() => {
+      if (locks.get(key) === tail) {
+        locks.delete(key)
+      }
+    })
+    return run
+  }
+
+  const getBan: ShieldStore['getBan'] = async (key) => {
+    const raw = await storage.getItem(key)
+    if (!raw) {
+      return null
+    }
+    const until = typeof raw === 'number' ? raw : Number(raw)
+    return Number.isNaN(until) ? null : until
+  }
 
   return {
     async hitCounter(key, limit, now = Date.now()) {
@@ -98,37 +124,25 @@ export const createShieldStore = (storage: KeyValueStorage, options: ShieldStore
       return { count, time: state.time, newWindow: false, exceeded }
     },
 
-    async getBan(key) {
-      const raw = await storage.getItem(key)
-      if (!raw) {
-        return null
+    getBan,
+
+    setBan(key, until) {
+      const redis = options.redis?.(key)
+      if (redis) {
+        return setRedisBan(redis, until, Date.now())
       }
-      const until = typeof raw === 'number' ? raw : Number(raw)
-      return Number.isNaN(until) ? null : until
-    },
 
-    async setBan(key, until) {
-      await storage.setItem(key, until, { ttl: ttlUntil(until, Date.now()) })
-    },
-
-    async clearBan(key) {
-      await storage.removeItem(key)
-    },
-
-    withLock(key, task) {
-      const run = (locks.get(key) ?? Promise.resolve()).then(task)
-      // The next task waits for this one whether it succeeded or failed, so
-      // one failing request does not block the key for good.
-      const tail = run.then(() => {}, () => {})
-      locks.set(key, tail)
-      // Drop the key once no newer task has queued behind this one
-      void tail.then(() => {
-        if (locks.get(key) === tail) {
-          locks.delete(key)
-        }
+      // Every Route rule writes the same Ban key, so writes for different
+      // counters can meet here: the read → write goes one at a time.
+      return withLock(key, async () => {
+        const stored = await getBan(key)
+        const kept = stored !== null && stored > until ? stored : until
+        await storage.setItem(key, kept, { ttl: ttlUntil(kept, Date.now()) })
+        return kept
       })
-      return run
     },
+
+    withLock,
 
     lockCount() {
       return locks.size

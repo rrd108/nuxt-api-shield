@@ -31,14 +31,9 @@ export const guardRequest = (
   // time. Otherwise parallel requests all read the same count, or all pass the
   // Ban check before the request that goes over the limit writes the Ban.
   return store.withLock(ipKey, async () => {
-    const banResult = await checkBan(event, store, banKey, config, requestIP, url, routeLimit)
-
-    if (typeof banResult === 'object') {
-      return banResult
-    }
-
-    if (banResult) {
-      await store.clearBan(banKey)
+    const banned = await checkBan(event, store, banKey, config, requestIP, url, routeLimit)
+    if (banned) {
+      return banned
     }
 
     return handleRateLimit(event, store, ipKey, banKey, requestIP, url, routeLimit, config)

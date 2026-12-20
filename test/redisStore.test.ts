@@ -159,6 +159,24 @@ describe('shield store on Redis', () => {
     expect(banTTL).toBeLessThanOrEqual(config.limit.ban * 1000)
   })
 
+  it('keeps the later Ban end when instances write a shorter Ban over a longer one', async () => {
+    const root = createInstanceStorage(base)
+    roots.push(root)
+    const [store, other] = [createInstanceStore(root), instance()]
+    const client = root.getMount('shield').driver.getInstance!() as Redis
+    const now = Date.now()
+
+    // At the same time, from two instances: a read on each, then a write,
+    // would let the 600 s Ban written last replace the 3600 s one
+    expect(await Promise.all([
+      store.setBan(request.banKey, now + 3_600_000),
+      other.setBan(request.banKey, now + 600_000),
+    ])).toEqual([now + 3_600_000, now + 3_600_000])
+    expect(await store.getBan(request.banKey)).toBe(now + 3_600_000)
+    // The expiry follows the Ban that is kept
+    expect(await client.pttl(`${base}:${request.banKey}`)).toBeGreaterThan(3_500_000)
+  })
+
   it('lets exactly max of 100 parallel requests spread over two instances through', async () => {
     const stores = [instance(), instance()]
 

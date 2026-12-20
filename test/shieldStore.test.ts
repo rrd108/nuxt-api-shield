@@ -67,13 +67,20 @@ describe('shield store', () => {
       .toEqual({ count: 1, time: 11_000, newWindow: true, exceeded: false })
   })
 
-  it('stores a Ban as its end time and clears it', async () => {
+  it('stores a Ban as its end time', async () => {
     expect(await store.getBan('ban:a')).toBeNull()
     await store.setBan('ban:a', 5000)
     expect(await storage.getItem('ban:a')).toBe(5000)
     expect(await store.getBan('ban:a')).toBe(5000)
-    await store.clearBan('ban:a')
-    expect(await store.getBan('ban:a')).toBeNull()
+  })
+
+  it('keeps the later end time when a shorter Ban is written over a longer one', async () => {
+    expect(await store.setBan('ban:a', 9000)).toBe(9000)
+    expect(await store.setBan('ban:a', 6000)).toBe(9000)
+    expect(await store.getBan('ban:a')).toBe(9000)
+    // A longer one still extends it
+    expect(await store.setBan('ban:a', 12_000)).toBe(12_000)
+    expect(await store.getBan('ban:a')).toBe(12_000)
   })
 
   it('reads a Ban stored as a numeric string and ignores a malformed one', async () => {

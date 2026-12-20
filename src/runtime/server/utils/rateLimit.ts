@@ -99,15 +99,17 @@ export const handleRateLimit = async (
   if (hit.exceeded) {
     setRateLimitHeaders(event, routeLimit.max, 0, reset)
 
-    await store.setBan(banKey, now + routeLimit.ban * 1e3)
+    // A longer Ban another Route rule already set is kept, and is the one to wait for
+    const bannedUntil = await store.setBan(banKey, now + routeLimit.ban * 1e3)
+    const retryAfter = Math.ceil((bannedUntil - now) / 1e3)
 
     shieldLogBan(requestIP, url, routeLimit, config.log)
 
     if (config.retryAfterHeader) {
-      event.node.res.setHeader('Retry-After', routeLimit.ban)
+      event.node.res.setHeader('Retry-After', retryAfter)
     }
 
-    return { retryAfter: () => routeLimit.ban }
+    return { retryAfter: () => retryAfter }
   }
 
   setRateLimitHeaders(event, routeLimit.max, routeLimit.max - hit.count, reset)

@@ -126,3 +126,30 @@ export const hitRedisCounter = async (
     ...(bannedUntil > 0 ? { bannedUntil } : {}),
   }
 }
+
+/**
+ * Write a Ban's end time, keeping the stored one when it ends later, in one
+ * atomic step: a read then a write would let instances that ban the same IP
+ * at the same time replace a longer Ban with a shorter one. The value is the
+ * plain number unstorage reads back. Returns the end time that is stored.
+ */
+const SET_BAN_SCRIPT = `
+local untilTime = tonumber(ARGV[1])
+local now = tonumber(ARGV[2])
+
+local raw = redis.call('GET', KEYS[1])
+local stored = raw and tonumber(raw)
+if stored and stored > untilTime then
+  untilTime = stored
+end
+
+-- %.0f, see HIT_SCRIPT. The reply is a string for the same reason.
+local value = string.format('%.0f', untilTime)
+redis.call('SET', KEYS[1], value)
+redis.call('PEXPIRE', KEYS[1], math.max(1, untilTime - now))
+return value
+`
+
+/** Ban until `until` (ms) at `target` unless the stored Ban ends later; returns the stored end. */
+export const setRedisBan = async (target: RedisTarget, until: number, now: number): Promise<number> =>
+  Number(await target.client.eval(SET_BAN_SCRIPT, 1, target.key, until, now))
