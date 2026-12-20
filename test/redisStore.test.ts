@@ -169,10 +169,14 @@ describe('shield store on Redis', () => {
 
     // At the same time, from two instances: a read on each, then a write,
     // would let the 600 s Ban written last replace the 3600 s one
-    expect(await Promise.all([
+    const [longer, shorter] = await Promise.all([
       store.setBan(request.banKey, now + 3_600_000),
       other.setBan(request.banKey, now + 600_000),
-    ])).toEqual([now + 3_600_000, now + 3_600_000])
+    ])
+    // Two connections, so either write can reach Redis first: the 600 s one
+    // gets back its own end if it lands first, the 3600 s one if it lands last
+    expect(longer).toBe(now + 3_600_000)
+    expect([now + 600_000, now + 3_600_000]).toContain(shorter)
     expect(await store.getBan(request.banKey)).toBe(now + 3_600_000)
     // The expiry follows the Ban that is kept
     expect(await client.pttl(`${base}:${request.banKey}`)).toBeGreaterThan(3_500_000)
