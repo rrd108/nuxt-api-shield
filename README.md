@@ -166,7 +166,7 @@ The final options live in the server-only runtime config (`useRuntimeConfig().nu
 | `delayOnBan` | `true` | Wait one second before sending a `429`. |
 | `errorMessage` | `"Too Many Requests"` | The `error` field of the `429` body. |
 | `retryAfterHeader` | `false` | Add a `Retry-After` header to `429` responses. |
-| `ipTTL` | `604800` (7 days) | The `shield:cleanIpData` task deletes counters older than this many seconds. `0` turns that cleanup off. |
+| `ipTTL` | `604800` (7 days) | The `shield:cleanIpData` task deletes counters older than this many seconds. `0` turns that cleanup off. Only matters for drivers that don't expire keys, see [Cleanup tasks](#cleanup-tasks). |
 | `storageKeyPrefix` | `""` | Put in front of every storage key, to keep several apps apart in one Redis. See [Sharing one storage between apps](#sharing-one-storage-between-apps). |
 | `security.trustXForwardedFor` | `false` | Read the client IP from the `X-Forwarded-For` header. Only turn on behind a proxy, see [Behind a proxy or CDN](#behind-a-proxy-or-cdn). |
 | `security.trustedProxyHops` | `1` | How many of your own proxies add to `X-Forwarded-For`. |
@@ -256,7 +256,7 @@ Any [unstorage driver](https://unstorage.unjs.io/drivers) works. Which one to pi
 |---|---|---|
 | Several server instances | Each instance counts on its own, so the real limit is `max` × instances. | One shared count. |
 | Many requests at once | Requests for the same counter are handled one at a time inside the server process, so a burst from one IP gets exactly `max` requests through per Route rule. | Each request is counted by one atomic Lua script in Redis, so a burst gets exactly `max` requests through per Route rule even when it is spread over several instances. Redis Cluster works too: the script touches only the counter's key. |
-| Cleanup | The cleanup tasks list every key, which gets slow with a lot of data. | Counters expire by themselves once their window (or the ban that ended it) is over. The cleanup tasks still work, and Redis handles large key sets much better. |
+| Cleanup | Nothing expires by itself: schedule the [cleanup tasks](#cleanup-tasks). They list every key, which gets slow with a lot of data. | Counters and bans expire by themselves once their window or ban is over, so the cleanup tasks are not needed. |
 
 `memory` and `fs` are fine for development and a single, low-traffic server. For anything else use Redis ([driver options](https://unstorage.unjs.io/drivers/redis)).
 
@@ -287,10 +287,17 @@ The cleanup tasks only touch keys under the app's own prefix. If you change the 
 
 ## Cleanup tasks
 
-Expired bans and old counters stay in storage until something deletes them. The module comes with two [Nitro tasks](https://nitro.build/guide/tasks) for that:
+Every write gives its key a storage TTL: a counter expires when its window ends, a ban when it ends. Drivers that support TTLs then delete the keys by themselves, with no task to schedule:
+
+- `redis`, `upstash`, `vercel-kv`, `deno-kv`, `vercel-runtime-cache`
+- `cloudflare-kv-binding` and `cloudflare-kv-http`, which keep a key for at least 60 seconds
+
+Other drivers, such as `memory`, `fs` and `lru-cache`, ignore the TTL, so expired bans and old counters stay in storage until something deletes them. For those, the module comes with two [Nitro tasks](https://nitro.build/guide/tasks):
 
 - `shield:cleanBans` deletes bans that have ended.
 - `shield:cleanIpData` deletes counters older than `ipTTL` seconds (7 days by default), and any broken entries.
+
+Keys written before this version have no TTL. On a driver that expires keys, run both tasks once after upgrading to remove them; after that they are not needed.
 
 Turn on Nitro tasks and schedule them:
 
@@ -493,7 +500,7 @@ If you only scheduled `shield:cleanBans` and `shield:cleanIpData` without your o
 
 ## Security and privacy notes
 
-- **IP addresses are personal data** under laws like the GDPR. The shield stores them (see [What is stored](#what-is-stored)), so mention it in your privacy policy. Schedule the [cleanup tasks](#cleanup-tasks) so they are not kept longer than needed; `ipTTL` sets how long counters are kept.
+- **IP addresses are personal data** under laws like the GDPR. The shield stores them (see [What is stored](#what-is-stored)), so mention it in your privacy policy. Use a storage driver that expires keys, or schedule the [cleanup tasks](#cleanup-tasks), so they are not kept longer than needed. With the tasks, `ipTTL` sets how long counters are kept.
 - **Protect the storage.** With the `fs` driver, keep the storage folder and the log folder out of anything your web server serves, and give them strict file permissions. With Redis, use authentication and keep it off the public network.
 - **`errorMessage` is sent as is.** Use plain text. If you put HTML in it, your client must escape it before showing it.
 

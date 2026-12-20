@@ -45,7 +45,8 @@ export type ShieldStore = {
 /** The part of an unstorage storage (such as `useStorage('shield')`) the store uses. */
 export type KeyValueStorage = {
   getItem: (key: string) => Promise<unknown>
-  setItem: (key: string, value: unknown) => Promise<void>
+  /** `ttl` is in seconds; drivers that support it delete the key once it runs out. */
+  setItem: (key: string, value: unknown, opts?: { ttl?: number }) => Promise<void>
   removeItem: (key: string) => Promise<void>
 }
 
@@ -59,6 +60,13 @@ export type ShieldStoreOptions = {
   redis?: RedisResolver
 }
 
+/**
+ * Whole seconds from `now` until `expiresAt` (ms), at least 1: drivers take
+ * TTLs in whole seconds, and 0 would mean no expiry at all.
+ */
+const ttlUntil = (expiresAt: number, now: number): number =>
+  Math.max(1, Math.ceil((expiresAt - now) / 1000))
+
 export const createShieldStore = (storage: KeyValueStorage, options: ShieldStoreOptions = {}): ShieldStore => {
   // The last task queued for each key, as a promise that never rejects
   const locks = new Map<string, Promise<void>>()
@@ -70,17 +78,23 @@ export const createShieldStore = (storage: KeyValueStorage, options: ShieldStore
         return hitRedisCounter(redis, limit, now)
       }
 
+      // Each write expires when the window it holds ends
+      const save = (count: number, time: number) =>
+        storage.setItem(key, { count, time }, { ttl: ttlUntil(time + limit.duration * 1000, now) })
+
       const state = await storage.getItem(key) as RateLimit | null
 
       if (!state || (now - state.time) / 1000 >= limit.duration) {
-        await storage.setItem(key, { count: 1, time: now })
+        await save(1, now)
         return { count: 1, time: now, newWindow: true, exceeded: false }
       }
 
       const count = state.count + 1
       const exceeded = count > limit.max
-      // Going over the limit starts a new window, so the count after the Ban starts at 1
-      await storage.setItem(key, exceeded ? { count: 1, time: now } : { count, time: state.time })
+      // Going over the limit starts a new window, so the count after the Ban
+      // starts at 1. Unlike on Redis, the counter does not hold the Ban's end
+      // here, so it may expire before the Ban does: the Ban key covers that.
+      await (exceeded ? save(1, now) : save(count, state.time))
       return { count, time: state.time, newWindow: false, exceeded }
     },
 
@@ -94,7 +108,7 @@ export const createShieldStore = (storage: KeyValueStorage, options: ShieldStore
     },
 
     async setBan(key, until) {
-      await storage.setItem(key, until)
+      await storage.setItem(key, until, { ttl: ttlUntil(until, Date.now()) })
     },
 
     async clearBan(key) {

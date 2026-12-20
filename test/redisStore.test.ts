@@ -33,8 +33,14 @@ const mockRedisDriver = defineDriver((opts: { base: string, client: Redis }) => 
     async getItem(key) {
       return await opts.client.get(p(key))
     },
-    async setItem(key, value) {
-      await opts.client.set(p(key), value)
+    async setItem(key, value, tOptions) {
+      // As unstorage's redis driver does with the `ttl` option
+      if (tOptions?.ttl) {
+        await opts.client.set(p(key), value, 'EX', tOptions.ttl)
+      }
+      else {
+        await opts.client.set(p(key), value)
+      }
     },
     async removeItem(key) {
       await opts.client.unlink(p(key))
@@ -131,6 +137,26 @@ describe('shield store on Redis', () => {
     await shield.setItem(key, { count: 1, time: now + 5000 })
     expect(await store.hitCounter(key, limit, now + 6000))
       .toEqual({ count: 2, time: now + 5000, newWindow: false, exceeded: false })
+  })
+
+  it('gives the counter and the Ban an expiry, so Redis drops them by itself', async () => {
+    const root = createInstanceStorage(base)
+    roots.push(root)
+    const store = createInstanceStore(root)
+    const client = root.getMount('shield').driver.getInstance!() as Redis
+
+    for (let i = 0; i <= config.limit.max; i++) {
+      await guardRequest(fakeEvent(), store, request, config)
+    }
+
+    // Redis keys are `<base>:<shield key>` with `:` as the separator
+    const counterTTL = await client.pttl(`${base}:${request.ipKey}`)
+    const banTTL = await client.pttl(`${base}:${request.banKey}`)
+    // The over-limit counter carries the Ban's end, so it lives as long as the Ban
+    expect(counterTTL).toBeGreaterThan((config.limit.ban - 5) * 1000)
+    expect(counterTTL).toBeLessThanOrEqual(config.limit.ban * 1000)
+    expect(banTTL).toBeGreaterThan((config.limit.ban - 5) * 1000)
+    expect(banTTL).toBeLessThanOrEqual(config.limit.ban * 1000)
   })
 
   it('lets exactly max of 100 parallel requests spread over two instances through', async () => {
