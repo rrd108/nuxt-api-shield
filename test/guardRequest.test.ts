@@ -19,6 +19,7 @@ const config = {
   routes: [],
   skipRoutes: [],
   ipTTL: 0,
+  maxPathCounters: 50,
   storageKeyPrefix: '',
   security: { trustXForwardedFor: false, trustedProxyHops: 1 },
 } satisfies ResolvedShieldConfig

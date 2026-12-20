@@ -1,6 +1,6 @@
 import type { LimitConfiguration } from '../../../type'
 import type { RateLimit } from '../types/RateLimit'
-import { hitRedisCounter, setRedisBan, type RedisResolver } from './redisCounter'
+import { claimRedisPathSlot, hitRedisCounter, setRedisBan, type RedisResolver } from './redisCounter'
 
 /** What one request did to its counter. */
 export type CounterHit = {
@@ -40,10 +40,22 @@ export type ShieldStore = {
    * read → change → write on that key is not interleaved with another one
    * in this process. Tasks for different keys run side by side.
    */
+  /**
+   * Register counter `id` in the path registry at `key`, unless `cap` ids are
+   * already registered in the current window of `windowSeconds`. Returns true
+   * when `id` is registered (now or before), false when the registry is full.
+   */
+  claimPathSlot: (key: string, id: string, cap: number, windowSeconds: number, now?: number) => Promise<boolean>
   withLock: <T>(key: string, task: () => Promise<T>) => Promise<T>
   /** How many keys have a task running or waiting. 0 when the shield is idle. */
   lockCount: () => number
 }
+
+/**
+ * An IP's path registry: the counter ids (hex, joined by commas, so the Redis
+ * script can read them without cjson) registered in the window started at `time`.
+ */
+type PathRegistry = { time: number, ids: string }
 
 /** The part of an unstorage storage (such as `useStorage('shield')`) the store uses. */
 export type KeyValueStorage = {
@@ -125,6 +137,31 @@ export const createShieldStore = (storage: KeyValueStorage, options: ShieldStore
     },
 
     getBan,
+
+    claimPathSlot(key, id, cap, windowSeconds, now = Date.now()) {
+      const redis = options.redis?.(key)
+      if (redis) {
+        return claimRedisPathSlot(redis, id, cap, windowSeconds * 1000, now)
+      }
+
+      return withLock(key, async () => {
+        const state = await storage.getItem(key) as PathRegistry | null
+        const fresh = !state || typeof state.time !== 'number' || typeof state.ids !== 'string'
+          || now - state.time >= windowSeconds * 1000
+        const time = fresh ? now : state.time
+        const ids = fresh || state.ids === '' ? [] : state.ids.split(',')
+
+        if (ids.includes(id)) {
+          return true
+        }
+        if (ids.length >= cap) {
+          return false
+        }
+        ids.push(id)
+        await storage.setItem(key, { time, ids: ids.join(',') }, { ttl: ttlUntil(time + windowSeconds * 1000, now) })
+        return true
+      })
+    },
 
     setBan(key, until) {
       const redis = options.redis?.(key)

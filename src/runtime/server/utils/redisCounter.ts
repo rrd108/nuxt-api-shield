@@ -153,3 +153,57 @@ return value
 /** Ban until `until` (ms) at `target` unless the stored Ban ends later; returns the stored end. */
 export const setRedisBan = async (target: RedisTarget, until: number, now: number): Promise<number> =>
   Number(await target.client.eval(SET_BAN_SCRIPT, 1, target.key, until, now))
+
+/**
+ * The plain store's path registry rules in one atomic step, so instances
+ * sharing the Redis cannot each register a path past the cap. The value stays
+ * the `{"time":T,"ids":"a,b"}` JSON unstorage reads. Returns 1 when the id is
+ * registered, 0 when the registry is full.
+ */
+const CLAIM_PATH_SCRIPT = `
+local id = ARGV[1]
+local cap = tonumber(ARGV[2])
+local window = tonumber(ARGV[3])
+local now = tonumber(ARGV[4])
+
+local raw = redis.call('GET', KEYS[1])
+local time, ids
+if raw then
+  time = tonumber(string.match(raw, '"time"%s*:%s*(%d+)'))
+  ids = string.match(raw, '"ids"%s*:%s*"([%x,]*)"')
+end
+if not time or not ids or now - time >= window then
+  time = now
+  ids = ''
+end
+
+if ids ~= '' then
+  if string.find(',' .. ids .. ',', ',' .. id .. ',', 1, true) then
+    return 1
+  end
+  local _, commas = string.gsub(ids, ',', '')
+  if commas + 1 >= cap then
+    return 0
+  end
+  ids = ids .. ',' .. id
+elseif cap < 1 then
+  return 0
+else
+  ids = id
+end
+
+-- %.0f, see HIT_SCRIPT
+redis.call('SET', KEYS[1], string.format('{"time":%.0f,"ids":"%s"}', time, ids))
+redis.call('PEXPIRE', KEYS[1], math.max(1, time + window - now))
+return 1
+`
+
+/** Register counter `id` in the path registry at `target` unless `cap` are already registered. */
+export const claimRedisPathSlot = async (
+  target: RedisTarget,
+  id: string,
+  cap: number,
+  windowMs: number,
+  now: number,
+): Promise<boolean> =>
+  Number(await target.client.eval(CLAIM_PATH_SCRIPT, 1, target.key, id, cap, windowMs, now)) === 1

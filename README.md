@@ -92,7 +92,8 @@ For every request the shield goes through these steps:
 
 Two things to keep in mind:
 
-- **Counters are per IP and per route.** `/api/login` and `/api/products` each have their own counter. Paths that match the same [wildcard rule](#wildcard-rules) share one counter.
+- **Counters are per IP and per Route rule.** Every path a rule matches shares that rule's counter: with `routes: ['/api/auth']`, `/api/auth/login` and `/api/auth/reset` count together, so a client cannot get a fresh counter by changing the path. The same goes for [wildcard rules](#wildcard-rules).
+- **Without `routes`, counters are per IP and per path, up to a cap.** `/api/login` and `/api/products` each have their own counter, so people behind one IP who call different endpoints don't add up. One IP gets at most `maxPathCounters` (50) path counters per `limit.duration`. Requests to any further path share one overflow counter for that IP, so sending every request to a new made-up path ends in a `429` too, and cannot fill your storage.
 - **A ban is per IP, for every protected route.** An IP banned on `/api/login` is also refused on `/api/products` until the ban ends. Routes in `skipRoutes` and routes outside your `routes` list stay reachable.
 
 ### What the client sees
@@ -158,7 +159,7 @@ The final options live in the server-only runtime config (`useRuntimeConfig().nu
 
 | Option | Default | What it does |
 |---|---|---|
-| `limit.max` | `12` | Requests an IP may send to one route within `duration`. |
+| `limit.max` | `12` | Requests an IP may send to one route (one counter) within `duration`. |
 | `limit.duration` | `108` | Length of the counting window, in seconds. |
 | `limit.ban` | `3600` | How long an IP is banned after going over `max`, in seconds. |
 | `routes` | `[]` | Which `/api/` routes to protect, optionally with their own limits. Empty means all of them. See [Choosing which routes are protected](#choosing-which-routes-are-protected). |
@@ -166,6 +167,7 @@ The final options live in the server-only runtime config (`useRuntimeConfig().nu
 | `delayOnBan` | `true` | Wait one second before sending a `429`. |
 | `errorMessage` | `"Too Many Requests"` | The `error` field of the `429` body. |
 | `retryAfterHeader` | `false` | Add a `Retry-After` header to `429` responses. |
+| `maxPathCounters` | `50` | Without `routes` only: how many paths one IP can have its own counter for within `limit.duration`. Further paths share one overflow counter for that IP. `0` gives every IP a single counter for the whole API. See [How it works](#how-it-works). |
 | `ipTTL` | `604800` (7 days) | The `shield:cleanIpData` task deletes counters older than this many seconds. `0` turns that cleanup off. Only matters for drivers that don't expire keys, see [Cleanup tasks](#cleanup-tasks). |
 | `storageKeyPrefix` | `""` | Put in front of every storage key, to keep several apps apart in one Redis. See [Sharing one storage between apps](#sharing-one-storage-between-apps). |
 | `security.trustXForwardedFor` | `false` | Read the client IP from the `X-Forwarded-For` header. Only turn on behind a proxy, see [Behind a proxy or CDN](#behind-a-proxy-or-cdn). |
@@ -267,6 +269,7 @@ The shield finds out by itself that the `shield` storage is on unstorage's `redi
 | Key | Value |
 |---|---|
 | `ip:<hash>-<ip>` | `{ count, time }`: requests in the current window and when the window started. On Redis, a counter that went over the limit also has `bannedUntil`, the time its ban ends, so other instances turn the IP away even before they see the `ban:` key. |
+| `ip:paths-<ip>` | `{ time, ids }`: without `routes` only, which paths have their own counter for this IP in the current window (`ids` is the counters' hashes, joined by commas). |
 | `ban:<ip>` | the time the ban ends, in milliseconds |
 
 `<hash>` is 32 hex characters derived from the matched Route rule and the request path, so a path can never change the shape of a key. The `:` in IPv6 addresses is stored as `_`.
@@ -501,6 +504,7 @@ If you only scheduled `shield:cleanBans` and `shield:cleanIpData` without your o
 ## Security and privacy notes
 
 - **IP addresses are personal data** under laws like the GDPR. The shield stores them (see [What is stored](#what-is-stored)), so mention it in your privacy policy. Use a storage driver that expires keys, or schedule the [cleanup tasks](#cleanup-tasks), so they are not kept longer than needed. With the tasks, `ipTTL` sets how long counters are kept.
+- **People behind one IP share its limits.** An office, a school, a VPN or a mobile carrier's NAT puts many users behind one address, and the shield counts them together. Without `routes`, they only add up on the same path (or on the overflow counter once that IP has used `maxPathCounters` paths), but on a busy shared IP a strict `max` can still get them banned together. Raise `max` for routes such an audience uses, and see [#7](https://github.com/rrd108/nuxt-api-shield/issues/7) for per-user limits.
 - **Protect the storage.** With the `fs` driver, keep the storage folder and the log folder out of anything your web server serves, and give them strict file permissions. With Redis, use authentication and keep it off the public network.
 - **`errorMessage` is sent as is.** Use plain text. If you put HTML in it, your client must escape it before showing it.
 

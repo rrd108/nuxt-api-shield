@@ -21,7 +21,7 @@ type CreateKeyArgs = {
  * characters, has a fixed length, and is safe on case-insensitive file systems.
  * The rule's length goes first, so no rule and path pair can spell another.
  */
-const counterId = (route: string, path: string): string =>
+export const counterId = (route: string, path: string): string =>
   createHash('sha256').update(`${route.length}:${route}${path}`).digest('hex').slice(0, 32)
 
 const createKey = (options: CreateKeyArgs) => {
@@ -40,5 +40,19 @@ const createKey = (options: CreateKeyArgs) => {
 
   return `${prefix}:${sanitizedIP}`
 }
+
+/**
+ * The key of an IP's path registry: which paths have their own counter in
+ * global mode. Under `ip:`, so shield:cleanIpData removes it like a counter.
+ * `paths-` can't be a counter key: those start with a 32-digit hex hash.
+ */
+export const createPathRegistryKey = (ipAddress: string, storageKeyPrefix = '') =>
+  `${storageKeyPrefix}ip:paths-${ipAddress.replace(/:/g, '_')}`
+
+/**
+ * Stands in for the path of an IP's overflow counter. Request paths always
+ * start with '/', so no request path can share it.
+ */
+export const OVERFLOW_PATH = '*'
 
 export default createKey

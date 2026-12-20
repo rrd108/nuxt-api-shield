@@ -29,3 +29,15 @@ _Avoid_: whitelist, excluded route
 **Ban**:
 A period during which every shielded request from one IP is rejected with 429, started when that IP exceeds a Route rule's limit.
 _Avoid_: block, lockout
+
+**Counter**:
+The count of one IP's requests in the current window. A Route rule has one Counter per IP for every path it matches; in global mode (no Route rules) each path has its own, up to the Path cap.
+_Avoid_: bucket, hit record
+
+**Path cap**:
+`maxPathCounters`: in global mode, how many paths one IP can have its own Counter for per window. The IP's path registry records them; requests to any further path share that IP's Overflow counter.
+_Avoid_: path limit, key quota
+
+**Overflow counter**:
+The one Counter an IP's requests share, in global mode, once that IP has reached the Path cap.
+_Avoid_: catch-all counter

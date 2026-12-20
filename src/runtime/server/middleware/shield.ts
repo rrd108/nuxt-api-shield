@@ -10,6 +10,7 @@ import { sendRejection } from '../utils/rateLimit'
 import { guardRequest } from '../utils/guardRequest'
 import { createShieldStore, type ShieldStore } from '../utils/shieldStore'
 import { createRedisResolver } from '../utils/redisCounter'
+import { resolveCounterKey } from '../utils/counterKey'
 
 // One store per process, so state it keeps in memory (such as per-key locks)
 // is shared by all requests.
@@ -64,17 +65,7 @@ export default defineEventHandler(async (event) => {
     storageKeyPrefix: config.storageKeyPrefix,
   })
 
-  // For wildcard patterns, hash the pattern instead of the path so all matching paths share the same counter
-  const storagePath = matchingRoute.pattern
-    ? matchingRoute.path
-    : pathname
-
-  const ipKey = createKey({
-    ipAddress: requestIP,
-    path: storagePath,
-    route: matchingRoute.path,
-    storageKeyPrefix: config.storageKeyPrefix,
-  })
+  const ipKey = await resolveCounterKey(store, config, pathname, matchingRoute, requestIP)
 
   const rejection = await guardRequest(event, store, {
     ipKey,

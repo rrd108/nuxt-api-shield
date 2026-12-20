@@ -8,7 +8,7 @@ import type { ResolvedShieldConfig } from '../src/type'
 import { createShieldStore, type ShieldStore } from '../src/runtime/server/utils/shieldStore'
 import { createRedisResolver } from '../src/runtime/server/utils/redisCounter'
 import { guardRequest } from '../src/runtime/server/utils/guardRequest'
-import createKey from '../src/runtime/server/utils/createKey'
+import createKey, { createPathRegistryKey } from '../src/runtime/server/utils/createKey'
 
 /**
  * Runs against a real Redis when REDIS_URL is set (CI does), otherwise
@@ -77,6 +77,7 @@ const config = {
   routes: [],
   skipRoutes: [],
   ipTTL: 0,
+  maxPathCounters: 50,
   storageKeyPrefix: '',
   security: { trustXForwardedFor: false, trustedProxyHops: 1 },
 } satisfies ResolvedShieldConfig
@@ -191,5 +192,34 @@ describe('shield store on Redis', () => {
     for (const store of stores) {
       expect(await guardRequest(fakeEvent(), store, request, config)).toBeDefined()
     }
+  })
+
+  it('registers at most maxPathCounters paths across instances, as { time, ids } unstorage reads', async () => {
+    const root = createInstanceStorage(base)
+    roots.push(root)
+    const stores = [createInstanceStore(root), instance()]
+    const key = createPathRegistryKey('2001:db8::1', 'app:')
+    const now = Date.now()
+    const ids = Array.from({ length: 40 }, (_, i) => i.toString(16).padStart(32, '0'))
+
+    const results = await Promise.all(ids.map((id, i) => stores[i % 2]!.claimPathSlot(key, id, 5, 60, now)))
+    expect(results.filter(Boolean)).toHaveLength(5)
+
+    const stored = await prefixStorage(root, 'shield').getItem(key) as { time: number, ids: string }
+    expect(stored.time).toBe(now)
+    const registered = stored.ids.split(',')
+    expect(registered).toHaveLength(5)
+    // A registered id stays claimable when the registry is full
+    expect(await stores[1]!.claimPathSlot(key, registered[0]!, 5, 60, now + 1000)).toBe(true)
+    // A new window starts with an empty registry
+    expect(await stores[0]!.claimPathSlot(key, ids.find(id => !registered.includes(id))!, 5, 60, now + 60_000)).toBe(true)
+
+    const client = root.getMount('shield').driver.getInstance!() as Redis
+    expect(await client.pttl(`${base}:${key}`)).toBeGreaterThan(55_000)
+  })
+
+  it('registers nothing with a cap of 0', async () => {
+    const store = instance()
+    expect(await store.claimPathSlot(createPathRegistryKey('203.0.113.7'), 'a'.repeat(32), 0, 60)).toBe(false)
   })
 })

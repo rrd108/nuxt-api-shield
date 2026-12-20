@@ -115,6 +115,18 @@ describe('resolveShieldConfig', () => {
     expect(findBestMatchingRoute('/apiv2', config)).toBeNull()
   })
 
+  it('caps global-mode path counters at 50 per IP by default', () => {
+    expect(resolveShieldConfig({}).config.maxPathCounters).toBe(50)
+    expect(resolveShieldConfig({ inline: { maxPathCounters: 0 } }).config.maxPathCounters).toBe(0)
+  })
+
+  it('rejects a maxPathCounters that is negative or not a whole number', () => {
+    for (const maxPathCounters of [-1, 2.5, Number.NaN]) {
+      expect(() => resolveShieldConfig({ inline: { maxPathCounters } }))
+        .toThrowError(/Invalid maxPathCounters/)
+    }
+  })
+
   it('does not validate string routes as patterns', () => {
     expect(() => resolveShieldConfig({ inline: { routes: ['/api'] } })).not.toThrow()
   })

@@ -33,6 +33,13 @@ export interface ModuleOptions {
   skipRoutes?: string[]
   ipTTL?: number
   /**
+   * Global mode only (no `routes`): how many paths one IP can have its own
+   * counter for in one `limit.duration` window. Requests to further paths
+   * share one overflow counter for that IP, so rotating paths cannot escape
+   * the limit or grow storage. `0` puts every path on that one counter. Default: 50.
+   */
+  maxPathCounters?: number
+  /**
    * Prepended to every storage key (e.g. "myapp:" gives "myapp:ip:..." and "myapp:ban:...").
    * Use it to keep apps or environments that share one storage (Redis) apart. Default: "".
    */
@@ -66,6 +73,7 @@ export interface ResolvedShieldConfig {
   routes: ResolvedRouteRule[]
   skipRoutes: string[]
   ipTTL: number
+  maxPathCounters: number
   storageKeyPrefix: string
   security: {
     trustXForwardedFor: boolean

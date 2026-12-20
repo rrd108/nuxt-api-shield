@@ -1,5 +1,11 @@
 # Changelog
 
+### ⚠️ Upgrade notes
+
+- **Changing the request path no longer resets the counter** ([#199](https://github.com/rrd108/nuxt-api-shield/issues/199)). A string Route rule such as `'/api/auth'` used to give every path below it its own counter, so a client could send each request to a new path and never be limited. Now every path a rule matches shares one counter per IP, as wildcard rules already did. If your `routes` list has a prefix such as `'/api'` that covers several busy endpoints, its `max` now applies to all of them together: raise it, or add rules for the endpoints that need their own limit.
+- **Global mode (no `routes`) caps path counters per IP.** Each path still has its own counter, but one IP gets at most `maxPathCounters` (new option, default `50`) of them per `limit.duration`. Requests to any further path share one overflow counter for that IP. Before, random paths (even ones with no handler) each got a fresh counter that started at 1, so they were never limited and every one wrote a new storage key. Set `maxPathCounters: 0` for a single counter per IP for the whole API.
+- Counters stored before the upgrade for paths below a string Route rule are ignored, so those clients start a fresh window once. Without Redis TTLs, `shield:cleanIpData` removes them after `ipTTL`.
+
 ## v2.0.1
 
 [compare changes](https://github.com/rrd108/nuxt-api-shield/compare/v2.0.0...v2.0.1)

@@ -16,6 +16,7 @@ export const SHIELD_DEFAULTS: Omit<ResolvedShieldConfig, 'routes'> & { routes: A
   routes: [],
   skipRoutes: [],
   ipTTL: 7 * 24 * 60 * 60,
+  maxPathCounters: 50,
   storageKeyPrefix: '',
   security: {
     trustXForwardedFor: false,
@@ -114,6 +115,10 @@ export function resolveShieldConfig(sources: ShieldConfigSources): ResolvedShiel
     sources.file ?? {},
     structuredClone(SHIELD_DEFAULTS),
   ) as typeof SHIELD_DEFAULTS & { routes: NonNullable<ModuleOptions['routes']> }
+
+  if (!Number.isInteger(merged.maxPathCounters) || merged.maxPathCounters < 0) {
+    throw new Error(`[nuxt-api-shield] Invalid maxPathCounters "${merged.maxPathCounters}": it must be a whole number, 0 or more.`)
+  }
 
   const config: ResolvedShieldConfig = {
     ...merged,

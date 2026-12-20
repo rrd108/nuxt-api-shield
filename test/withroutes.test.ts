@@ -1,7 +1,7 @@
 import { fileURLToPath } from 'node:url'
 import { rm } from 'node:fs/promises'
 import { describe, it, expect, beforeEach } from 'vitest'
-import { setup, $fetch } from '@nuxt/test-utils/e2e'
+import { setup, $fetch, fetch } from '@nuxt/test-utils/e2e'
 import type { ApiResponse } from './ApiResponse'
 
 beforeEach(async () => {
@@ -66,5 +66,14 @@ describe('shield with /api/v3 route', async () => {
       retryStatusCodes: [],
     })
     expect((response as ApiResponse).name).toBe('Gauranga')
+  })
+
+  it('shares one counter for every path under a prefix rule, so changing the path does not reset it', async () => {
+    // limit.max = 2 for the /api/v3 prefix; paths with no handler are counted too
+    const statuses: number[] = []
+    for (const path of ['/api/v3/a', '/api/v3/b', '/api/v3/c']) {
+      statuses.push((await fetch(path)).status === 429 ? 429 : 0)
+    }
+    expect(statuses).toEqual([0, 0, 429])
   })
 })

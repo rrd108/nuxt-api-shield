@@ -19,8 +19,10 @@ describe('storageKeyPrefix', async () => {
     await expect($fetch('/api/example', { retryStatusCodes: [] })).rejects.toThrowError()
 
     const keys = await $fetch<string[]>('/debug/keys')
-    expect(keys.length).toBe(2)
-    expect(keys.some(key => key.startsWith('myapp:ip:'))).toBe(true)
+    // The counter, the IP's path registry (global mode) and the Ban
+    expect(keys.length).toBe(3)
+    expect(keys.some(key => /^myapp:ip:[0-9a-f]{32}-/.test(key))).toBe(true)
+    expect(keys.some(key => key.startsWith('myapp:ip:paths-'))).toBe(true)
     expect(keys.some(key => key.startsWith('myapp:ban:'))).toBe(true)
   })
 
@@ -46,6 +48,7 @@ describe('storageKeyPrefix', async () => {
       method: 'POST',
       body: {
         'myapp:ip:/api/example:1.1.1.1': stale,
+        'myapp:ip:paths-1.1.1.1': { time: stale.time, ids: 'a'.repeat(32) },
         'ip:/api/example:2.2.2.2': stale, // another app sharing the storage
       },
     })
