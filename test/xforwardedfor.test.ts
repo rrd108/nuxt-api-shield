@@ -9,8 +9,8 @@ beforeEach(async () => {
   await rm(storagePath, { recursive: true, force: true })
 })
 
-const statusOf = (xForwardedFor: string) =>
-  $fetch('/api/example', {
+const statusOf = (xForwardedFor: string, path = '/api/example') =>
+  $fetch(path, {
     method: 'GET',
     retryStatusCodes: [],
     headers: { 'X-Forwarded-For': xForwardedFor },
@@ -36,5 +36,12 @@ describe('shield with trustXForwardedFor behind one proxy', async () => {
     expect(await statusOf('198.51.100.9, 203.0.113.66')).toBe(429)
     // the victim, arriving through the same proxy, is not banned
     expect(await statusOf('198.51.100.9')).toBe(200)
+  })
+
+  it('does not let a path that ends in another IP lock that client out', async () => {
+    // the attacker's counter for /api/example/198.51.100.20 must not occupy
+    // the place of the victim's counter for /api/example
+    await statusOf('203.0.113.66', '/api/example/198.51.100.20')
+    expect(await statusOf('198.51.100.20')).toBe(200)
   })
 })

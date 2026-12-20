@@ -58,7 +58,7 @@ export default defineEventHandler(async (event) => {
     await shieldStorage.removeItem(banKey)
   }
 
-  // For wildcard patterns, use the pattern as the storage key so all matching paths share the same counter
+  // For wildcard patterns, hash the pattern instead of the path so all matching paths share the same counter
   const storagePath = matchingRoute.pattern
     ? matchingRoute.path
     : pathname
@@ -66,6 +66,7 @@ export default defineEventHandler(async (event) => {
   const ipKey = createKey({
     ipAddress: requestIP,
     path: storagePath,
+    route: matchingRoute.path,
     storageKeyPrefix: config.storageKeyPrefix,
   })
 

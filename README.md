@@ -262,10 +262,10 @@ Any [unstorage driver](https://unstorage.unjs.io/drivers) works. Which one to pi
 
 | Key | Value |
 |---|---|
-| `ip:<path>:<ip>` | `{ count, time }`: requests in the current window and when the window started |
+| `ip:<hash>-<ip>` | `{ count, time }`: requests in the current window and when the window started |
 | `ban:<ip>` | the time the ban ends, in milliseconds |
 
-Storage drivers turn `/` in keys into `:`, so the counter for `/api/login` shows up as `ip:api:login:<ip>`. The `:` in IPv6 addresses is stored as `_`.
+`<hash>` is 32 hex characters derived from the matched Route rule and the request path, so a path can never change the shape of a key. The `:` in IPv6 addresses is stored as `_`.
 
 ### Sharing one storage between apps
 
@@ -402,14 +402,18 @@ import type { ModuleOptions, RateLimit, ResolvedShieldConfig } from 'nuxt-api-sh
 - `ResolvedShieldConfig`: the final options with every default filled in. This is what `useRuntimeConfig().nuxtApiShield` holds on the server.
 - `RateLimit`: a stored counter, `{ count: number, time: number }`.
 
-For example, to read the counter of one IP in a server route or task:
+For example, to read the counters of one IP in a server route or task:
 
 ```ts
 import type { RateLimit } from 'nuxt-api-shield'
 
-const entry = await useStorage('shield').getItem<RateLimit>('ip:api:login:192.168.1.1')
-if (entry) {
-  console.log(`${entry.count} requests since ${new Date(entry.time).toISOString()}`)
+const storage = useStorage('shield')
+const keys = (await storage.getKeys('ip:')).filter(key => key.endsWith('-192.168.1.1'))
+for (const key of keys) {
+  const entry = await storage.getItem<RateLimit>(key)
+  if (entry) {
+    console.log(`${entry.count} requests since ${new Date(entry.time).toISOString()}`)
+  }
 }
 ```
 
