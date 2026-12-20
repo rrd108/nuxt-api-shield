@@ -1,5 +1,20 @@
 # Changelog
 
+## v2.0.1
+
+[compare changes](https://github.com/rrd108/nuxt-api-shield/compare/v2.0.0...v2.0.1)
+
+### 🩹 Fixes
+
+- Match wildcard routes segment by segment in linear time ([a6d7c5c](https://github.com/rrd108/nuxt-api-shield/commit/a6d7c5c))
+- Store each counter under a hash of its route and path ([20dff06](https://github.com/rrd108/nuxt-api-shield/commit/20dff06))
+- Skip rate limiting when the client IP cannot be resolved ([750f7a9](https://github.com/rrd108/nuxt-api-shield/commit/750f7a9))
+- Read X-Forwarded-For client entries that carry a port ([8b68eb7](https://github.com/rrd108/nuxt-api-shield/commit/8b68eb7))
+
+### ❤️ Contributors
+
+- Rrd108 ([@rrd108](https://github.com/rrd108))
+
 ## Unreleased
 
 ### 🩹 Fixes
