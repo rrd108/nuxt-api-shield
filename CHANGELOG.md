@@ -11,26 +11,16 @@
 - Skip rate limiting when the client IP cannot be resolved ([750f7a9](https://github.com/rrd108/nuxt-api-shield/commit/750f7a9))
 - Read X-Forwarded-For client entries that carry a port ([8b68eb7](https://github.com/rrd108/nuxt-api-shield/commit/8b68eb7))
 
-### ❤️ Contributors
-
-- Rrd108 ([@rrd108](https://github.com/rrd108))
-
-## Unreleased
-
-### 🩹 Fixes
-
-- Match wildcard routes segment by segment, in linear time. `*` now matches exactly one non-empty segment (so `/api/*/*/login` matches `/api/a/b/login`, and `/api/*/*/status` no longer matches `/api/orders/status`), and `**` matches segments that contain decoded line breaks.
-- Strip trailing slashes from the request path in linear time.
-- Store each counter under a fixed-length hash of the matched Route rule and the request path (`ip:<hash>-<ip>`), so the request path can no longer change the shape of a storage key.
-- Requests without a resolvable client IP (internal calls during server-side rendering) are no longer counted or banned under one shared `unKnownIP` entry. They go through, and the shield logs one warning per process naming the fix. A ban stored for `unKnownIP` by an earlier version no longer blocks anyone.
-- With `trustXForwardedFor` on, an `X-Forwarded-For` client entry with a port (`203.0.113.7:5678`, `[2001:db8::1]:5678`, as Azure Application Gateway and an AWS ALB with client port preservation write it) now resolves to the client's IP. When the header is sent but has no usable entry, the request is no longer counted and banned under the proxy's address: it goes through and the shield logs one warning per process.
-
 #### ⚠️ Breaking Changes: stricter validation, new counter keys, no limits without a client IP
 
 - A `*` that is only part of a segment, such as `/api/v*/login`, now stops the build. It never matched what it looked like.
 - Counters stored before the upgrade (`ip:<path>:<ip>`) are ignored, so every client starts a fresh window once. `shield:cleanIpData` removes the old counters after `ipTTL`; with the `fs` driver, the empty subdirectories they leave under `ip/` can be deleted by hand. Bans (`ban:<ip>`) are kept.
 - On the `bun` and `deno-server` presets, which give no client address, requests are no longer rate limited unless the client IP comes from a trusted proxy (`security.trustXForwardedFor`) or `event.context.clientAddress`. See [Requests without a client IP](README.md#requests-without-a-client-ip).
 - `skipRoutes` with a wildcard now get the same build-time checks as `pattern: true` routes. Too broad Skip routes (such as `/**`) and ones not starting with `/` (such as `**/health`) stop the build with an error naming the route.
+
+### ❤️ Contributors
+
+- Rrd108 ([@rrd108](https://github.com/rrd108))
 
 ## v2.0.0
 
