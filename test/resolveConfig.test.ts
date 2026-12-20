@@ -84,6 +84,23 @@ describe('resolveShieldConfig', () => {
     })).toThrowError(/"\/\*\*".*too broad/)
   })
 
+  it('rejects a "*" that is only part of a segment, in routes and skipRoutes', () => {
+    expect(() => resolveShieldConfig({
+      inline: { routes: [{ path: '/api/v*/login', pattern: true }] },
+    })).toThrowError(/"\/api\/v\*\/login".*inside a path segment/)
+    expect(() => resolveShieldConfig({
+      inline: { skipRoutes: ['/api/v*/login'] },
+    })).toThrowError(/skip route "\/api\/v\*\/login".*inside a path segment/)
+  })
+
+  it('validates wildcard skipRoutes like wildcard routes', () => {
+    expect(() => resolveShieldConfig({ inline: { skipRoutes: ['/**'] } })).toThrowError(/too broad/)
+    expect(() => resolveShieldConfig({ inline: { skipRoutes: ['**/health'] } })).toThrowError(/start with "\/"/)
+    expect(() => resolveShieldConfig({
+      inline: { skipRoutes: ['/api/health', '/api/_internal/**', '/api/*/status'] },
+    })).not.toThrow()
+  })
+
   it('does not validate string routes as patterns', () => {
     expect(() => resolveShieldConfig({ inline: { routes: ['/api'] } })).not.toThrow()
   })

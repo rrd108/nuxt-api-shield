@@ -23,11 +23,57 @@ export function matchesPattern(pattern: string, path: string): boolean {
     return pattern === path
   }
 
-  // Convert glob pattern to regex
-  const regexPattern = convertGlobToRegex(pattern)
-  const regex = new RegExp(`^${regexPattern}$`)
+  return matchSegments(pattern.split('/'), path.split('/'))
+}
 
-  return regex.test(path)
+/**
+ * Match path segments against pattern segments without backtracking.
+ *
+ * Tracks the set of pattern positions reachable after each path segment, so the
+ * work is (path segments) x (pattern segments): linear in the path for any
+ * pattern. Segments are compared as plain strings, so any character, including
+ * decoded line breaks, is matched like any other.
+ *
+ * - '**' matches zero or more segments (empty ones included)
+ * - '*' matches exactly one non-empty segment
+ * - anything else matches only itself
+ */
+function matchSegments(pattern: string[], segments: string[]): boolean {
+  const size = pattern.length
+  let reachable = new Uint8Array(size + 1)
+  reachable[0] = 1
+  skipEmptyDoubleStars(pattern, reachable)
+
+  for (const segment of segments) {
+    const next = new Uint8Array(size + 1)
+    let anyReachable = false
+    for (let i = 0; i < size; i++) {
+      if (!reachable[i]) continue
+      const part = pattern[i]
+      if (part === '**') {
+        next[i] = 1
+        anyReachable = true
+      }
+      else if (part === '*' ? segment !== '' : part === segment) {
+        next[i + 1] = 1
+        anyReachable = true
+      }
+    }
+    if (!anyReachable) return false
+    skipEmptyDoubleStars(pattern, next)
+    reachable = next
+  }
+
+  return reachable[size] === 1
+}
+
+/** A '**' may match no segments at all, so the position after it is reachable too. */
+function skipEmptyDoubleStars(pattern: string[], reachable: Uint8Array): void {
+  for (let i = 0; i < pattern.length; i++) {
+    if (reachable[i] && pattern[i] === '**') {
+      reachable[i + 1] = 1
+    }
+  }
 }
 
 /**
@@ -100,32 +146,12 @@ export function patternProblem(pattern: string): string | undefined {
     return 'needs at least two path segments (e.g. /api/...)'
   }
 
+  // '*' and '**' only work as whole segments; '/api/v*/login' would match nothing
+  if (segments.some(segment => segment.includes('*') && segment !== '*' && segment !== '**')) {
+    return 'has a "*" inside a path segment (use "*" or "**" as a whole segment)'
+  }
+
   return undefined
-}
-
-/**
- * Convert glob pattern to regex pattern
- * @param glob - The glob pattern
- * @returns regex pattern string
- */
-function convertGlobToRegex(glob: string): string {
-  // Escape special regex characters except * and /
-  let regex = glob.replace(/[[\](){}.+?^$|\\]/g, '\\$&')
-
-  // Convert ** (multi-segment wildcard) - must be handled before single *
-  // Match zero or more path segments
-  regex = regex.replace(/\/\*\*\//g, '(?:/.*)*/')
-  regex = regex.replace(/^\*\*\//, '(?:.*)*/')
-  regex = regex.replace(/\/\*\*$/, '(?:/.*)*')
-  regex = regex.replace(/^\*\*$/, '.*')
-
-  // Convert * (single-segment wildcard)
-  regex = regex.replace(/\/\*\//g, '/[^/]*/')
-  regex = regex.replace(/^\*\//, '[^/]*/')
-  regex = regex.replace(/\/\*$/, '/[^/]*')
-  regex = regex.replace(/^\*$/, '[^/]*')
-
-  return regex
 }
 
 /**

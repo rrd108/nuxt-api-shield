@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### 🩹 Fixes
+
+- Match wildcard routes segment by segment, in linear time. `*` now matches exactly one non-empty segment (so `/api/*/*/login` matches `/api/a/b/login`, and `/api/*/*/status` no longer matches `/api/orders/status`), and `**` matches segments that contain decoded line breaks.
+- Strip trailing slashes from the request path in linear time.
+
+#### ⚠️ Breaking Changes: stricter validation
+
+- A `*` that is only part of a segment, such as `/api/v*/login`, now stops the build. It never matched what it looked like.
+- `skipRoutes` with a wildcard now get the same build-time checks as `pattern: true` routes. Too broad Skip routes (such as `/**`) and ones not starting with `/` (such as `**/health`) stop the build with an error naming the route.
+
 ## v2.0.0
 
 [compare changes](https://github.com/rrd108/nuxt-api-shield/compare/v1.1.1...v2.0.0)

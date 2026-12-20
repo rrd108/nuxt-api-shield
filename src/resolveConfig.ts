@@ -1,6 +1,7 @@
 import { createDefu } from 'defu'
 import type { ModuleOptions, ResolvedRouteRule, ResolvedShieldConfig } from './type'
 import { patternProblem } from './runtime/server/utils/patternMatcher'
+import { stripTrailingSlashes } from './runtime/server/utils/normalizePath'
 
 export const SHIELD_DEFAULTS: Omit<ResolvedShieldConfig, 'routes'> & { routes: Array<string> } = {
   limit: {
@@ -49,9 +50,8 @@ const mergeSources = createDefu((target, key, value) => {
 const hasKeys = (options?: ModuleOptions) => !!options && Object.keys(options).length > 0
 
 // Request paths are matched without trailing slashes (see normalizePath), so a
-// configured "/api/v2/" would never match anything. Strip them here too.
-const stripTrailingSlashes = (path: string) => path.replace(/\/+$/, '') || '/'
-
+// configured "/api/v2/" would never match anything: Route rules and Skip routes
+// are stripped the same way.
 const resolveRoute = (route: NonNullable<ModuleOptions['routes']>[number], limit: ResolvedShieldConfig['limit']): ResolvedRouteRule => {
   const rule = typeof route === 'string' ? { path: route } : route
   const path = stripTrailingSlashes(rule.path)
@@ -71,11 +71,24 @@ const resolveRoute = (route: NonNullable<ModuleOptions['routes']>[number], limit
   }
 }
 
+// A Skip route with a wildcard is a pattern, and gets the same checks as a
+// pattern Route rule: a too broad one would exempt routes from the shield.
+const resolveSkipRoute = (route: string): string => {
+  const path = stripTrailingSlashes(route)
+  if (path.includes('*')) {
+    const problem = patternProblem(path)
+    if (problem) {
+      throw new Error(`[nuxt-api-shield] Invalid skip route "${route}": the pattern ${problem}.`)
+    }
+  }
+  return path
+}
+
 /**
  * Merge every Config source over the defaults into the Resolved config.
  *
  * Precedence, highest first: runtimeConfig, inline, file, defaults.
- * Throws on an invalid wildcard route. Returns warnings for the caller to print.
+ * Throws on an invalid wildcard route or skip route. Returns warnings for the caller to print.
  */
 export function resolveShieldConfig(sources: ShieldConfigSources): ResolvedShieldConfigResult {
   const warnings: string[] = []
@@ -98,7 +111,7 @@ export function resolveShieldConfig(sources: ShieldConfigSources): ResolvedShiel
   const config: ResolvedShieldConfig = {
     ...merged,
     routes: merged.routes.map(route => resolveRoute(route, merged.limit)),
-    skipRoutes: merged.skipRoutes.map(stripTrailingSlashes),
+    skipRoutes: merged.skipRoutes.map(resolveSkipRoute),
   }
 
   return { config, warnings }

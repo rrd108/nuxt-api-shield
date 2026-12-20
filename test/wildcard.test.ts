@@ -40,6 +40,61 @@ describe('wildcard pattern matching', () => {
     })
   })
 
+  describe('wildcards match whole segments', () => {
+    it('matches adjacent single wildcards one segment each', () => {
+      expect(matchesPattern('/api/*/*/login', '/api/a/b/login')).toBe(true)
+      expect(matchesPattern('/api/*/*/login', '/api/a/login')).toBe(false)
+      expect(matchesPattern('/api/*/*/login', '/api/a/b/c/login')).toBe(false)
+    })
+
+    it('does not let * match an empty segment', () => {
+      expect(matchesPattern('/api/*/profile', '/api//profile')).toBe(false)
+      expect(matchesPattern('/api/*/*/status', '/api/orders/status')).toBe(false)
+      expect(matchesPattern('/api/files/*/**', '/api/files')).toBe(false)
+      expect(matchesPattern('/api/files/*/**', '/api/files/1')).toBe(true)
+      expect(matchesPattern('/api/files/*/**', '/api/files/1/2/3')).toBe(true)
+    })
+
+    it('matches a trailing /** with no segments', () => {
+      expect(matchesPattern('/api/_internal/**', '/api/_internal')).toBe(true)
+      expect(matchesPattern('/api/_internal/**', '/api/_internal/a/b')).toBe(true)
+      expect(matchesPattern('/api/_internal/**', '/api/_internalx')).toBe(false)
+    })
+
+    it('matches a leading **/ against any prefix', () => {
+      expect(matchesPattern('**/health', '/api/health')).toBe(true)
+      expect(matchesPattern('**/health', '/api/v1/health')).toBe(true)
+      expect(matchesPattern('**/health', '/api/healthz')).toBe(false)
+    })
+
+    it.each(['\n', '\r', '\u2028', '\u2029'])('lets ** match segments containing %j', (lt) => {
+      expect(matchesPattern('/api/reports/**/summary', `/api/reports/2026${lt}/03/summary`)).toBe(true)
+      expect(matchesPattern('/api/x/**', `/api/x/a${lt}b`)).toBe(true)
+      expect(matchesPattern('**/health', `/api/${lt}/health`)).toBe(true)
+      expect(matchesPattern('/api/*/profile', `/api/a${lt}b/profile`)).toBe(true)
+    })
+  })
+
+  describe('linear time on hostile paths', () => {
+    const slashes = '/'.repeat(10_000)
+    const cases: Array<[string, string, boolean]> = [
+      ['/api/x/**/y', `/api/x${slashes}z`, false],
+      ['/api/x/**/y', `/api/x${slashes}\n`, false],
+      ['/api/x/**', `/api/y${slashes}z`, false],
+      ['/api/x/**', `/api/x${slashes}\n`, true],
+      ['**/health', `${slashes}z`, false],
+      ['**/health', `${slashes}\n`, false],
+    ]
+
+    it.each(cases)('matches %s against 10,000 slashes quickly', (pattern, path, expected) => {
+      const start = performance.now()
+      const result = matchesPattern(pattern, path)
+      const elapsed = performance.now() - start
+      expect(result).toBe(expected)
+      expect(elapsed).toBeLessThan(50)
+    })
+  })
+
   describe('pattern validation', () => {
     it('should validate safe patterns', () => {
       expect(validatePattern('/api/users/*')).toBe(true)

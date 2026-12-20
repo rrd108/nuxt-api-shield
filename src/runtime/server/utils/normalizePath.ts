@@ -20,7 +20,20 @@ export const normalizePath = (event: H3Event): string => {
     path = path.slice(0, queryIndex)
   }
 
-  path = path.replace(/\/+$/, '')
+  return stripTrailingSlashes(path)
+}
 
-  return path || '/'
+/**
+ * Removes trailing slashes, keeping '/' for the root.
+ *
+ * A loop from the end instead of `/\/+$/`: that regex is unanchored at the
+ * start and takes quadratic time on a long run of slashes followed by another
+ * character, and this runs on every request.
+ */
+export const stripTrailingSlashes = (path: string): string => {
+  let end = path.length
+  while (end > 0 && path.charCodeAt(end - 1) === 47 /* '/' */) {
+    end--
+  }
+  return end === 0 ? '/' : path.slice(0, end)
 }

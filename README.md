@@ -207,8 +207,9 @@ A plain `path` (no `pattern: true`) matches that path and everything below it on
 
 Add `pattern: true` to use wildcards:
 
-- `*` matches exactly one path segment: `/api/users/*/profile` matches `/api/users/42/profile`.
+- `*` matches exactly one non-empty path segment: `/api/users/*/profile` matches `/api/users/42/profile`, but not `/api/users//profile`.
 - `**` matches any number of segments, including none: `/api/reports/**/summary` matches `/api/reports/summary` and `/api/reports/2026/03/summary`.
+- A wildcard must be a whole segment: `/api/v*/login` stops the build with an error.
 
 All paths that match one wildcard rule **share one counter** per IP. Patterns that are too broad, such as `/**`, `/*` or `/api*`, stop the build with an error naming the rule, so a route never ends up unprotected by accident.
 
@@ -220,7 +221,7 @@ All paths that match one wildcard rule **share one counter** per IP. Patterns th
 
 ### Skipping routes
 
-`skipRoutes` lists `/api/` paths the shield ignores completely: no counting, no ban check, no logging. Use it for health checks, webhooks and monitoring probes. It accepts exact paths and the same `*` / `**` wildcards (no `pattern: true` needed).
+`skipRoutes` lists `/api/` paths the shield ignores completely: no counting, no ban check, no logging. Use it for health checks, webhooks and monitoring probes. It accepts exact paths and the same `*` / `**` wildcards (no `pattern: true` needed), checked at build time like [wildcard rules](#wildcard-rules).
 
 ```ts
 nuxtApiShield: {
