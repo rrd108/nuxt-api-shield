@@ -255,7 +255,7 @@ Any [unstorage driver](https://unstorage.unjs.io/drivers) works. Which one to pi
 | | `memory` / `fs` | Redis |
 |---|---|---|
 | Several server instances | Each instance counts on its own, so the real limit is `max` × instances. | One shared count. |
-| Many requests at once | Two requests can read the same count at the same moment and both get through. | Fine for most traffic. Not strictly atomic either, since the shield reads, then writes. |
+| Many requests at once | Requests for the same counter are handled one at a time inside the server process, so a burst from one IP gets exactly `max` requests through per Route rule. | The same within each instance. Across instances the shield still reads the count, then writes it back in a separate round trip, so parallel requests that land on different instances can all get through. Redis is not atomic here either. |
 | Cleanup | The cleanup tasks list every key, which gets slow with a lot of data. | Same tasks, but Redis handles large key sets much better. |
 
 `memory` and `fs` are fine for development and a single, low-traffic server. For anything else use Redis ([driver options](https://unstorage.unjs.io/drivers/redis)).

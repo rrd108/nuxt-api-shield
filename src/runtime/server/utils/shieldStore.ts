@@ -25,6 +25,14 @@ export type ShieldStore = {
   getBan: (key: string) => Promise<number | null>
   setBan: (key: string, until: number) => Promise<void>
   clearBan: (key: string) => Promise<void>
+  /**
+   * Run `task` once every earlier task for the same key has finished, so a
+   * read → change → write on that key is not interleaved with another one
+   * in this process. Tasks for different keys run side by side.
+   */
+  withLock: <T>(key: string, task: () => Promise<T>) => Promise<T>
+  /** How many keys have a task running or waiting. 0 when the shield is idle. */
+  lockCount: () => number
 }
 
 /** The part of an unstorage storage (such as `useStorage('shield')`) the store uses. */
@@ -34,36 +42,60 @@ export type KeyValueStorage = {
   removeItem: (key: string) => Promise<void>
 }
 
-export const createShieldStore = (storage: KeyValueStorage): ShieldStore => ({
-  async hitCounter(key, limit, now = Date.now()) {
-    const state = await storage.getItem(key) as RateLimit | null
+export const createShieldStore = (storage: KeyValueStorage): ShieldStore => {
+  // The last task queued for each key, as a promise that never rejects
+  const locks = new Map<string, Promise<void>>()
 
-    if (!state || (now - state.time) / 1000 >= limit.duration) {
-      await storage.setItem(key, { count: 1, time: now })
-      return { count: 1, time: now, newWindow: true, exceeded: false }
-    }
+  return {
+    async hitCounter(key, limit, now = Date.now()) {
+      const state = await storage.getItem(key) as RateLimit | null
 
-    const count = state.count + 1
-    const exceeded = count > limit.max
-    // Going over the limit starts a new window, so the count after the Ban starts at 1
-    await storage.setItem(key, exceeded ? { count: 1, time: now } : { count, time: state.time })
-    return { count, time: state.time, newWindow: false, exceeded }
-  },
+      if (!state || (now - state.time) / 1000 >= limit.duration) {
+        await storage.setItem(key, { count: 1, time: now })
+        return { count: 1, time: now, newWindow: true, exceeded: false }
+      }
 
-  async getBan(key) {
-    const raw = await storage.getItem(key)
-    if (!raw) {
-      return null
-    }
-    const until = typeof raw === 'number' ? raw : Number(raw)
-    return Number.isNaN(until) ? null : until
-  },
+      const count = state.count + 1
+      const exceeded = count > limit.max
+      // Going over the limit starts a new window, so the count after the Ban starts at 1
+      await storage.setItem(key, exceeded ? { count: 1, time: now } : { count, time: state.time })
+      return { count, time: state.time, newWindow: false, exceeded }
+    },
 
-  async setBan(key, until) {
-    await storage.setItem(key, until)
-  },
+    async getBan(key) {
+      const raw = await storage.getItem(key)
+      if (!raw) {
+        return null
+      }
+      const until = typeof raw === 'number' ? raw : Number(raw)
+      return Number.isNaN(until) ? null : until
+    },
 
-  async clearBan(key) {
-    await storage.removeItem(key)
-  },
-})
+    async setBan(key, until) {
+      await storage.setItem(key, until)
+    },
+
+    async clearBan(key) {
+      await storage.removeItem(key)
+    },
+
+    withLock(key, task) {
+      const run = (locks.get(key) ?? Promise.resolve()).then(task)
+      // The next task waits for this one whether it succeeded or failed, so
+      // one failing request does not block the key for good.
+      const tail = run.then(() => {}, () => {})
+      locks.set(key, tail)
+      // Drop the key once no newer task has queued behind this one
+      void tail.then(() => {
+        if (locks.get(key) === tail) {
+          locks.delete(key)
+        }
+      })
+      return run
+    },
+
+    lockCount() {
+      return locks.size
+    },
+  }
+}

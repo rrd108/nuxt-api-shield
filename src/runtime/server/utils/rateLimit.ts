@@ -3,6 +3,29 @@ import type { ResolvedShieldConfig, LimitConfiguration } from '../../../type'
 import type { ShieldStore } from './shieldStore'
 import shieldLog, { shieldLogBan } from './shieldLog'
 
+/** A request the shield turns away with a 429. */
+export type Rejection = {
+  /** Seconds until the Ban ends, read when the response is sent. */
+  retryAfter: () => number
+}
+
+/**
+ * Send the 429 for a Rejection. Called after the counter's lock is released,
+ * so the `delayOnBan` wait does not hold up the next request for the counter.
+ */
+export const sendRejection = async (
+  event: H3Event,
+  config: ResolvedShieldConfig,
+  rejection: Rejection,
+) => {
+  if (config.delayOnBan) {
+    await new Promise(resolve => setTimeout(resolve, 1000))
+  }
+  event.node.res.statusCode = 429
+  event.node.res.setHeader('Content-Type', 'application/json')
+  event.node.res.end(JSON.stringify({ error: config.errorMessage, retryAfter: rejection.retryAfter() }))
+}
+
 export const setRateLimitHeaders = (
   event: H3Event,
   limit: number,
@@ -14,6 +37,10 @@ export const setRateLimitHeaders = (
   event.node.res.setHeader('X-RateLimit-Reset', reset)
 }
 
+/**
+ * Count the request. Returns a Rejection (headers set, response not sent yet)
+ * when it goes over the limit and the IP is banned.
+ */
 export const handleRateLimit = async (
   event: H3Event,
   store: ShieldStore,
@@ -23,7 +50,7 @@ export const handleRateLimit = async (
   url: string,
   routeLimit: LimitConfiguration,
   config: ResolvedShieldConfig,
-) => {
+): Promise<Rejection | undefined> => {
   const now = Date.now()
   const hit = await store.hitCounter(ipKey, routeLimit, now)
 
@@ -51,14 +78,7 @@ export const handleRateLimit = async (
       event.node.res.setHeader('Retry-After', routeLimit.ban)
     }
 
-    if (config.delayOnBan) {
-      await new Promise(resolve => setTimeout(resolve, 1000))
-    }
-
-    event.node.res.statusCode = 429
-    event.node.res.setHeader('Content-Type', 'application/json')
-    event.node.res.end(JSON.stringify({ error: config.errorMessage, retryAfter: routeLimit.ban }))
-    return
+    return { retryAfter: () => routeLimit.ban }
   }
 
   setRateLimitHeaders(event, routeLimit.max, routeLimit.max - hit.count, reset)

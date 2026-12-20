@@ -7,7 +7,7 @@ import createKey from '../utils/createKey'
 import { resolveClientIP, warnUnresolvedIP } from '../utils/getClientIP'
 import { normalizePath } from '../utils/normalizePath'
 import { checkBan } from '../utils/ban'
-import { handleRateLimit } from '../utils/rateLimit'
+import { handleRateLimit, sendRejection } from '../utils/rateLimit'
 import { createShieldStore, type ShieldStore } from '../utils/shieldStore'
 
 // One store per process, so state it keeps in memory (such as per-key locks)
@@ -62,16 +62,6 @@ export default defineEventHandler(async (event) => {
     storageKeyPrefix: config.storageKeyPrefix,
   })
 
-  const banResult = await checkBan(event, store, banKey, config, requestIP, url.toString(), routeLimit)
-
-  if (banResult === 'banned') {
-    return
-  }
-
-  if (banResult) {
-    await store.clearBan(banKey)
-  }
-
   // For wildcard patterns, hash the pattern instead of the path so all matching paths share the same counter
   const storagePath = matchingRoute.pattern
     ? matchingRoute.path
@@ -84,14 +74,35 @@ export default defineEventHandler(async (event) => {
     storageKeyPrefix: config.storageKeyPrefix,
   })
 
-  await handleRateLimit(
-    event,
-    store,
-    ipKey,
-    banKey,
-    requestIP,
-    url.toString(),
-    routeLimit,
-    config,
-  )
+  // From the Ban check to the Ban write, requests for one counter go one at a
+  // time. Otherwise parallel requests all read the same count, or all pass the
+  // Ban check before the request that goes over the limit writes the Ban.
+  // A const, so TypeScript keeps it narrowed to a store inside the callback
+  const shieldStore = store
+  const rejection = await shieldStore.withLock(ipKey, async () => {
+    const banResult = await checkBan(event, shieldStore, banKey, config, requestIP, url.toString(), routeLimit)
+
+    if (typeof banResult === 'object') {
+      return banResult
+    }
+
+    if (banResult) {
+      await shieldStore.clearBan(banKey)
+    }
+
+    return handleRateLimit(
+      event,
+      shieldStore,
+      ipKey,
+      banKey,
+      requestIP,
+      url.toString(),
+      routeLimit,
+      config,
+    )
+  })
+
+  if (rejection) {
+    await sendRejection(event, config, rejection)
+  }
 })

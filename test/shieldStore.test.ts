@@ -56,4 +56,61 @@ describe('shield store', () => {
     await storage.setItem('ban:b', 'not-a-number')
     expect(await store.getBan('ban:b')).toBeNull()
   })
+
+  describe('withLock', () => {
+    // Let the lock finish its bookkeeping after the tasks settle
+    const idle = () => new Promise(resolve => setImmediate(resolve))
+
+    const deferred = () => {
+      let resolve!: () => void
+      const promise = new Promise<void>(r => (resolve = r))
+      return { promise, resolve }
+    }
+
+    it('runs tasks for one key one after another', async () => {
+      const order: string[] = []
+      const gate = deferred()
+      const first = store.withLock('ip:a', async () => {
+        order.push('first start')
+        await gate.promise
+        order.push('first end')
+      })
+      const second = store.withLock('ip:a', async () => {
+        order.push('second')
+      })
+      await Promise.resolve()
+      gate.resolve()
+      await Promise.all([first, second])
+      expect(order).toEqual(['first start', 'first end', 'second'])
+    })
+
+    it('does not make a task wait for another key', async () => {
+      const gate = deferred()
+      const blocked = store.withLock('ip:a', () => gate.promise)
+      expect(await store.withLock('ip:b', async () => 'done')).toBe('done')
+      gate.resolve()
+      await blocked
+    })
+
+    it('forgets a key once its tasks are done', async () => {
+      await Promise.all([
+        store.withLock('ip:a', async () => 1),
+        store.withLock('ip:a', async () => 2),
+        store.withLock('ip:b', async () => 3),
+      ])
+      await idle()
+      expect(store.lockCount()).toBe(0)
+    })
+
+    it('runs the next task and forgets the key after a task throws', async () => {
+      const failed = store.withLock('ip:a', async () => {
+        throw new Error('storage down')
+      })
+      const next = store.withLock('ip:a', async () => 'ran')
+      await expect(failed).rejects.toThrow('storage down')
+      expect(await next).toBe('ran')
+      await idle()
+      expect(store.lockCount()).toBe(0)
+    })
+  })
 })
