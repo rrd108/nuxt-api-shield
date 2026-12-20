@@ -8,6 +8,7 @@
 - Strip trailing slashes from the request path in linear time.
 - Store each counter under a fixed-length hash of the matched Route rule and the request path (`ip:<hash>-<ip>`), so the request path can no longer change the shape of a storage key.
 - Requests without a resolvable client IP (internal calls during server-side rendering) are no longer counted or banned under one shared `unKnownIP` entry. They go through, and the shield logs one warning per process naming the fix. A ban stored for `unKnownIP` by an earlier version no longer blocks anyone.
+- With `trustXForwardedFor` on, an `X-Forwarded-For` client entry with a port (`203.0.113.7:5678`, `[2001:db8::1]:5678`, as Azure Application Gateway and an AWS ALB with client port preservation write it) now resolves to the client's IP. When the header is sent but has no usable entry, the request is no longer counted and banned under the proxy's address: it goes through and the shield logs one warning per process.
 
 #### ⚠️ Breaking Changes: stricter validation, new counter keys, no limits without a client IP
 

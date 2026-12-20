@@ -326,7 +326,18 @@ Each proxy adds the address it received the request from to the end of `X-Forwar
 - One proxy (nginx with `$proxy_add_x_forwarded_for`, an AWS ALB ...): `trustedProxyHops: 1`.
 - Two proxies (a CDN in front of nginx): `trustedProxyHops: 2`.
 
-If the chosen entry is not a valid IP address, the shield falls back to the connection's IP.
+The chosen entry may be written in any of these forms. A port is dropped, so the client is counted by IP only:
+
+| Entry | Client IP |
+| --- | --- |
+| `203.0.113.7` | `203.0.113.7` |
+| `2001:db8::1` | `2001:db8::1` |
+| `203.0.113.7:5678` | `203.0.113.7` |
+| `[2001:db8::1]:5678` (or `[2001:db8::1]`) | `2001:db8::1` |
+
+Azure Application Gateway always writes the port, and an AWS ALB does when client port preservation is on.
+
+If the request has no `X-Forwarded-For` header, the shield uses the connection's IP. If it has one but the chosen entry is not in one of these forms, or there are fewer entries than `trustedProxyHops`, the request is **not rate limited** and the shield logs one warning per server process. It does not fall back to the connection's IP there, because that is your proxy's address: all visitors would share one counter, and one of them could get everyone banned. If you see the warning, check `trustedProxyHops` and what your proxies write into the header.
 
 > **Only turn on `trustXForwardedFor` behind a proxy you control.** If the app can be reached directly, anyone can send a made-up `X-Forwarded-For` header and get a fresh counter for every request, or get someone else banned.
 

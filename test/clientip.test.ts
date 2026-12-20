@@ -2,7 +2,9 @@ import { afterEach, describe, it, expect, vi } from 'vitest'
 import type { H3Event } from 'h3'
 import {
   getClientIP,
+  parseForwardedEntry,
   pickForwardedIP,
+  resolveClientIP,
   resetUnresolvedIPWarning,
   warnUnresolvedIP,
 } from '../src/runtime/server/utils/getClientIP'
@@ -40,6 +42,45 @@ describe('pickForwardedIP', () => {
   it('treats hops below 1 as 1', () => {
     expect(pickForwardedIP('6.6.6.6, 203.0.113.7', 0)).toBe('203.0.113.7')
   })
+
+  it('drops a port on the chosen entry', () => {
+    expect(pickForwardedIP('6.6.6.6, 203.0.113.7:4321', 1)).toBe('203.0.113.7')
+    expect(pickForwardedIP('6.6.6.6, [2001:db8::1]:4321', 1)).toBe('2001:db8::1')
+  })
+})
+
+describe('parseForwardedEntry', () => {
+  it('accepts an IP with or without a port and returns the bare IP', () => {
+    expect(parseForwardedEntry('1.2.3.4')).toBe('1.2.3.4')
+    expect(parseForwardedEntry('1.2.3.4:5678')).toBe('1.2.3.4')
+    expect(parseForwardedEntry('2001:db8::1')).toBe('2001:db8::1')
+    expect(parseForwardedEntry('[2001:db8::1]')).toBe('2001:db8::1')
+    expect(parseForwardedEntry('[2001:db8::1]:5678')).toBe('2001:db8::1')
+    expect(parseForwardedEntry('[::ffff:1.2.3.4]:80')).toBe('::ffff:1.2.3.4')
+  })
+
+  it('never splits a bare IPv6 address at its last colon', () => {
+    expect(parseForwardedEntry('2001:db8::1:5678')).toBe('2001:db8::1:5678')
+  })
+
+  it('rejects malformed entries', () => {
+    for (const entry of [
+      '1.2.3.4:',
+      '1.2.3.4:x',
+      '1.2.3.4:123456',
+      '999.2.3.4:80',
+      '[1.2.3.4]:80',
+      '[::1',
+      '::1]:80',
+      '[::1]:',
+      '[fe80::1%eth0]:80',
+      'evil.example.com:80',
+      '',
+      undefined,
+    ]) {
+      expect(parseForwardedEntry(entry), String(entry)).toBeUndefined()
+    }
+  })
 })
 
 describe('getClientIP', () => {
@@ -51,6 +92,35 @@ describe('getClientIP', () => {
     const event = eventWithoutAddress()
     event.context.clientAddress = '203.0.113.7'
     expect(getClientIP(event)).toBe('203.0.113.7')
+  })
+})
+
+describe('resolveClientIP with trustXForwardedFor', () => {
+  const trust = { trustXForwardedFor: true, trustedProxyHops: 1 }
+  const behindProxy = (headers: Record<string, string> = {}) =>
+    ({ context: {}, node: { req: { headers, socket: { remoteAddress: '10.0.0.2' } } } }) as unknown as H3Event
+
+  it('reads a client entry written with a port', () => {
+    expect(resolveClientIP(behindProxy({ 'x-forwarded-for': '1.2.3.4:5678' }), trust)).toEqual({ ip: '1.2.3.4' })
+    expect(resolveClientIP(behindProxy({ 'x-forwarded-for': '[2001:db8::1]:5678' }), trust)).toEqual({ ip: '2001:db8::1' })
+  })
+
+  it('does not fall back to the proxy address when the header has no usable entry', () => {
+    for (const header of ['garbage', '1.2.3.4:x', ' , ']) {
+      expect(resolveClientIP(behindProxy({ 'x-forwarded-for': header }), trust))
+        .toEqual({ ip: undefined, reason: 'unusable-forwarded-for' })
+    }
+    // fewer entries than trusted hops
+    expect(resolveClientIP(behindProxy({ 'x-forwarded-for': '1.2.3.4' }), { ...trust, trustedProxyHops: 2 }))
+      .toEqual({ ip: undefined, reason: 'unusable-forwarded-for' })
+  })
+
+  it('uses the connection address when the header is not sent', () => {
+    expect(resolveClientIP(behindProxy(), trust)).toEqual({ ip: '10.0.0.2' })
+  })
+
+  it('ignores the header when it is not trusted', () => {
+    expect(resolveClientIP(behindProxy({ 'x-forwarded-for': 'garbage' }))).toEqual({ ip: '10.0.0.2' })
   })
 })
 
@@ -69,5 +139,17 @@ describe('warnUnresolvedIP', () => {
     expect(warn).toHaveBeenCalledTimes(1)
     expect(warn.mock.calls[0]?.[0]).toContain('event.context.clientAddress')
     expect(warn.mock.calls[0]?.[0]).toContain('trustXForwardedFor')
+  })
+
+  it('warns once about an unusable X-Forwarded-For, separately from a missing address', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+
+    warnUnresolvedIP('unusable-forwarded-for')
+    warnUnresolvedIP('unusable-forwarded-for')
+    warnUnresolvedIP('no-address')
+
+    expect(warn).toHaveBeenCalledTimes(2)
+    expect(warn.mock.calls[0]?.[0]).toContain('trustedProxyHops')
+    expect(warn.mock.calls[0]?.[0]).toContain('[2001:db8::1]:5678')
   })
 })

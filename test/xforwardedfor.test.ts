@@ -44,4 +44,20 @@ describe('shield with trustXForwardedFor behind one proxy', async () => {
     await statusOf('203.0.113.66', '/api/example/198.51.100.20')
     expect(await statusOf('198.51.100.20')).toBe(200)
   })
+
+  it('reads a client entry with a port, so the port cannot give a fresh counter', async () => {
+    expect(await statusOf('203.0.113.7:1111')).toBe(200)
+    expect(await statusOf('203.0.113.7:2222')).toBe(200)
+    expect(await statusOf('203.0.113.7:3333')).toBe(429)
+    // another client behind the same proxy is not affected
+    expect(await statusOf('[2001:db8::1]:4444')).toBe(200)
+  })
+
+  it('never counts or bans the proxy when the header has no usable entry', async () => {
+    const statuses = []
+    for (let i = 0; i < 4; i++) statuses.push(await statusOf('not-an-ip'))
+    expect(statuses).toEqual([200, 200, 200, 200])
+    // the proxy (connection) address was not banned for real clients
+    expect(await statusOf('198.51.100.30')).toBe(200)
+  })
 })
