@@ -1,0 +1,128 @@
+import type { LimitConfiguration } from '../../../type'
+import type { CounterHit } from './shieldStore'
+
+/** The part of an ioredis client (or cluster) the counter uses. */
+export type RedisClient = {
+  eval: (script: string, numKeys: number, ...args: (string | number)[]) => Promise<unknown>
+}
+
+/** Where one storage key lives in Redis. */
+export type RedisTarget = { client: RedisClient, key: string }
+
+/** The Redis client and real Redis key for a shield key, or undefined when its storage is not Redis. */
+export type RedisResolver = (key: string) => RedisTarget | undefined
+
+/** The part of an unstorage storage (such as nitro's `useStorage()`) used to find a key's driver. */
+export type MountLookup = {
+  getMount: (key?: string) => {
+    base: string
+    driver: { name?: string, options?: unknown, getInstance?: () => unknown }
+  }
+}
+
+// unstorage's own key normalization (storage level), so we land on the key it writes
+const normalizeStorageKey = (key: string) =>
+  key.split('?')[0]?.replace(/[/\\]/g, ':').replace(/:+/g, ':').replace(/^:|:$/g, '') || ''
+
+// The redis driver's `joinKeys(base, key)`
+const normalizeDriverKey = (key: string) =>
+  key.replace(/[:/\\]/g, ':').replace(/^[:/\\]|[:/\\]$/g, '')
+const joinKeys = (...keys: string[]) => keys.map(normalizeDriverKey).filter(Boolean).join(':')
+
+/**
+ * Finds out, per key, whether `useStorage(base)` keeps it on unstorage's redis
+ * driver, and if so on which client and under which Redis key. Nothing to
+ * configure: any other driver resolves to undefined.
+ */
+export const createRedisResolver = (root: MountLookup, base: string): RedisResolver => (key) => {
+  const fullKey = normalizeStorageKey(`${base}:${key}`)
+  const mount = root.getMount(fullKey)
+  const { driver } = mount
+  if (driver.name !== 'redis' || typeof driver.getInstance !== 'function') {
+    return undefined
+  }
+  const driverBase = ((driver.options as { base?: string } | undefined)?.base ?? '').replace(/:$/, '')
+  return {
+    client: driver.getInstance() as RedisClient,
+    key: joinKeys(driverBase, fullKey.slice(mount.base.length)),
+  }
+}
+
+/**
+ * The counting rules of the plain store, in one atomic step. The value stays
+ * the `{"count":N,"time":T}` JSON unstorage reads (no cjson, so any Redis
+ * build and ioredis-mock run it). Going over the limit also records the Ban's
+ * end in the counter: a request on another instance that passed the Ban check
+ * before the Ban key was written is then turned away here instead of being
+ * counted in the new window. Only one key, so Redis Cluster works too.
+ *
+ * Returns { count, time, newWindow, exceeded, bannedUntil } (0 for false).
+ */
+const HIT_SCRIPT = `
+local max = tonumber(ARGV[1])
+local duration = tonumber(ARGV[2])
+local now = tonumber(ARGV[3])
+local ban = tonumber(ARGV[4])
+
+local raw = redis.call('GET', KEYS[1])
+local count, time, bannedUntil
+if raw then
+  count = tonumber(string.match(raw, '"count"%s*:%s*(%d+)'))
+  time = tonumber(string.match(raw, '"time"%s*:%s*(%d+)'))
+  bannedUntil = tonumber(string.match(raw, '"bannedUntil"%s*:%s*(%d+)'))
+end
+
+-- %.0f, not %d: ms times need 64 bits, and fengari (ioredis-mock) has
+-- 32-bit integers. All values are whole numbers, so no decimals appear.
+-- The expiry is relative (PEXPIRE, not PEXPIREAT), so a Redis clock that
+-- differs from the app's never expires a counter the moment it is written.
+local function save(c, t, b, expireAt)
+  local value
+  if b then
+    value = string.format('{"count":%.0f,"time":%.0f,"bannedUntil":%.0f}', c, t, b)
+  else
+    value = string.format('{"count":%.0f,"time":%.0f}', c, t)
+  end
+  redis.call('SET', KEYS[1], value)
+  redis.call('PEXPIRE', KEYS[1], math.max(1, expireAt - now))
+end
+
+if count and time and bannedUntil and now < bannedUntil then
+  return {count, time, 0, 0, bannedUntil}
+end
+
+if not count or not time or now - time >= duration then
+  save(1, now, nil, now + duration)
+  return {1, now, 1, 0, 0}
+end
+
+count = count + 1
+if count > max then
+  local untilTime = now + ban
+  save(1, now, untilTime, math.max(now + duration, untilTime))
+  return {count, time, 0, 1, 0}
+end
+
+save(count, time, nil, time + duration)
+return {count, time, 0, 0, 0}
+`
+
+/** Count one request against the counter at `target` in one atomic script. */
+export const hitRedisCounter = async (
+  target: RedisTarget,
+  limit: Pick<LimitConfiguration, 'max' | 'duration' | 'ban'>,
+  now: number,
+): Promise<CounterHit> => {
+  const reply = await target.client.eval(
+    HIT_SCRIPT, 1, target.key,
+    limit.max, limit.duration * 1000, now, limit.ban * 1000,
+  ) as number[]
+  const [count, time, newWindow, exceeded, bannedUntil] = reply.map(Number) as [number, number, number, number, number]
+  return {
+    count,
+    time,
+    newWindow: newWindow === 1,
+    exceeded: exceeded === 1,
+    ...(bannedUntil > 0 ? { bannedUntil } : {}),
+  }
+}

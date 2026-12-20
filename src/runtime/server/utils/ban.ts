@@ -1,8 +1,7 @@
 import type { H3Event } from 'h3'
 import type { ResolvedShieldConfig, LimitConfiguration } from '../../../type'
 import type { ShieldStore } from './shieldStore'
-import { shieldLogBan } from './shieldLog'
-import { setRateLimitHeaders, type Rejection } from './rateLimit'
+import { rejectBanned, type Rejection } from './rateLimit'
 
 /**
  * Look up the IP's Ban. A Rejection means it is still banned (headers are set,
@@ -24,17 +23,7 @@ export const checkBan = async (
   }
 
   if (Date.now() < bannedUntil) {
-    const limit = routeLimit ?? config.limit
-    setRateLimitHeaders(event, limit.max, 0, Math.ceil(bannedUntil / 1000))
-
-    if (config.retryAfterHeader) {
-      const retryAfter = Math.ceil((bannedUntil - Date.now()) / 1e3)
-      event.node.res.setHeader('Retry-After', retryAfter)
-    }
-    if (requestIP && url) {
-      shieldLogBan(requestIP, url, limit, config.log)
-    }
-    return { retryAfter: () => Math.ceil((bannedUntil - Date.now()) / 1e3) }
+    return rejectBanned(event, config, bannedUntil, routeLimit ?? config.limit, requestIP, url)
   }
 
   return true // Ban expired

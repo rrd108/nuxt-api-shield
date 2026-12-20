@@ -1,5 +1,6 @@
 import type { LimitConfiguration } from '../../../type'
 import type { RateLimit } from '../types/RateLimit'
+import { hitRedisCounter, type RedisResolver } from './redisCounter'
 
 /** What one request did to its counter. */
 export type CounterHit = {
@@ -11,6 +12,12 @@ export type CounterHit = {
   newWindow: boolean
   /** True when the count went over the limit; the stored counter is then reset to a new window. */
   exceeded: boolean
+  /**
+   * Redis only: the counter already holds a running Ban, written by another
+   * instance after this request's Ban check. The request was not counted and
+   * must be rejected until this time (ms).
+   */
+  bannedUntil?: number
 }
 
 /**
@@ -20,7 +27,7 @@ export type CounterHit = {
  */
 export type ShieldStore = {
   /** Count one request against a counter key, under the given limit. */
-  hitCounter: (key: string, limit: Pick<LimitConfiguration, 'max' | 'duration'>, now?: number) => Promise<CounterHit>
+  hitCounter: (key: string, limit: Pick<LimitConfiguration, 'max' | 'duration' | 'ban'>, now?: number) => Promise<CounterHit>
   /** The Ban's end time (ms), or null when there is none or the stored value is not a number. */
   getBan: (key: string) => Promise<number | null>
   setBan: (key: string, until: number) => Promise<void>
@@ -42,12 +49,27 @@ export type KeyValueStorage = {
   removeItem: (key: string) => Promise<void>
 }
 
-export const createShieldStore = (storage: KeyValueStorage): ShieldStore => {
+export type ShieldStoreOptions = {
+  /**
+   * Finds keys kept on Redis. Their counters are then counted by one atomic
+   * script, so several app instances sharing the Redis cannot race each other
+   * past the limit. Other keys use the read → write below, which `withLock`
+   * makes safe inside one process only.
+   */
+  redis?: RedisResolver
+}
+
+export const createShieldStore = (storage: KeyValueStorage, options: ShieldStoreOptions = {}): ShieldStore => {
   // The last task queued for each key, as a promise that never rejects
   const locks = new Map<string, Promise<void>>()
 
   return {
     async hitCounter(key, limit, now = Date.now()) {
+      const redis = options.redis?.(key)
+      if (redis) {
+        return hitRedisCounter(redis, limit, now)
+      }
+
       const state = await storage.getItem(key) as RateLimit | null
 
       if (!state || (now - state.time) / 1000 >= limit.duration) {

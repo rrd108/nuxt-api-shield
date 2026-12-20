@@ -38,6 +38,30 @@ export const setRateLimitHeaders = (
 }
 
 /**
+ * Set the headers for a request from an IP whose Ban runs until `bannedUntil`
+ * (ms), and log it. Returns its Rejection.
+ */
+export const rejectBanned = (
+  event: H3Event,
+  config: ResolvedShieldConfig,
+  bannedUntil: number,
+  limit: LimitConfiguration,
+  requestIP?: string,
+  url?: string,
+): Rejection => {
+  const retryAfter = () => Math.ceil((bannedUntil - Date.now()) / 1e3)
+  setRateLimitHeaders(event, limit.max, 0, Math.ceil(bannedUntil / 1000))
+
+  if (config.retryAfterHeader) {
+    event.node.res.setHeader('Retry-After', retryAfter())
+  }
+  if (requestIP && url) {
+    shieldLogBan(requestIP, url, limit, config.log)
+  }
+  return { retryAfter }
+}
+
+/**
  * Count the request. Returns a Rejection (headers set, response not sent yet)
  * when it goes over the limit and the IP is banned.
  */
@@ -53,6 +77,11 @@ export const handleRateLimit = async (
 ): Promise<Rejection | undefined> => {
   const now = Date.now()
   const hit = await store.hitCounter(ipKey, routeLimit, now)
+
+  // Another instance banned the IP after this request's Ban check
+  if (hit.bannedUntil !== undefined) {
+    return rejectBanned(event, config, hit.bannedUntil, routeLimit, requestIP, url)
+  }
 
   // First request of a new duration window
   if (hit.newWindow) {

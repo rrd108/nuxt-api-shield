@@ -1,0 +1,151 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { createStorage, defineDriver, joinKeys, prefixStorage, type Storage } from 'unstorage'
+import redisDriver from 'unstorage/drivers/redis'
+import type Redis from 'ioredis'
+import RedisMock from 'ioredis-mock'
+import type { H3Event } from 'h3'
+import type { ResolvedShieldConfig } from '../src/type'
+import { createShieldStore, type ShieldStore } from '../src/runtime/server/utils/shieldStore'
+import { createRedisResolver } from '../src/runtime/server/utils/redisCounter'
+import { guardRequest } from '../src/runtime/server/utils/guardRequest'
+import createKey from '../src/runtime/server/utils/createKey'
+
+/**
+ * Runs against a real Redis when REDIS_URL is set (CI does), otherwise
+ * against ioredis-mock, which runs the Lua script too.
+ */
+const REDIS_URL = process.env.REDIS_URL
+
+/**
+ * Stands in for unstorage's redis driver, which always creates its own ioredis
+ * client: same name, options, key mapping and getInstance, on a mock client.
+ */
+const mockRedisDriver = defineDriver((opts: { base: string, client: Redis }) => {
+  const base = opts.base.replace(/:$/, '')
+  const p = (key: string) => joinKeys(base, key)
+  return {
+    name: 'redis',
+    options: opts,
+    getInstance: () => opts.client,
+    async hasItem(key) {
+      return Boolean(await opts.client.exists(p(key)))
+    },
+    async getItem(key) {
+      return await opts.client.get(p(key))
+    },
+    async setItem(key, value) {
+      await opts.client.set(p(key), value)
+    },
+    async removeItem(key) {
+      await opts.client.unlink(p(key))
+    },
+    async getKeys() {
+      return []
+    },
+  }
+})
+
+/** The storage of one app instance, with `shield` mounted on the shared Redis. */
+const createInstanceStorage = (base: string): Storage => {
+  const root = createStorage()
+  root.mount('shield', REDIS_URL
+    ? redisDriver({ url: REDIS_URL, base })
+    : mockRedisDriver({ base, client: new RedisMock() as unknown as Redis }))
+  return root
+}
+
+/** A ShieldStore wired the way the middleware wires it. */
+const createInstanceStore = (root: Storage): ShieldStore =>
+  createShieldStore(prefixStorage(root, 'shield'), { redis: createRedisResolver(root, 'shield') })
+
+const fakeEvent = () => ({
+  node: { res: { statusCode: 200, setHeader() {}, end() {} } },
+}) as unknown as H3Event
+
+const config = {
+  limit: { max: 5, duration: 60, ban: 300 },
+  delayOnBan: false,
+  errorMessage: 'Too Many Requests',
+  retryAfterHeader: false,
+  log: { path: '', attempts: 0, fail2ban: false },
+  routes: [],
+  skipRoutes: [],
+  ipTTL: 0,
+  storageKeyPrefix: '',
+  security: { trustXForwardedFor: false, trustedProxyHops: 1 },
+} satisfies ResolvedShieldConfig
+
+const request = {
+  ipKey: createKey({ ipAddress: '203.0.113.7', path: '/api/login', route: '/api' }),
+  banKey: createKey({ ipAddress: '203.0.113.7', prefix: 'ban' }),
+  requestIP: '203.0.113.7',
+  url: 'http://localhost/api/login',
+  routeLimit: config.limit,
+}
+
+describe('shield store on Redis', () => {
+  let roots: Storage[] = []
+  let base: string
+
+  beforeEach(() => {
+    // A fresh key space per test, so runs never see each other's counters
+    base = `shield-test-${Math.random().toString(36).slice(2)}`
+  })
+
+  afterEach(async () => {
+    const client = roots[0]?.getMount('shield').driver.getInstance?.() as Redis | undefined
+    if (client) {
+      const keys = await client.keys(`${base}:*`)
+      if (keys.length) {
+        await client.del(...keys)
+      }
+    }
+    await Promise.all(roots.map(root => root.dispose()))
+    roots = []
+  })
+
+  const instance = () => {
+    const root = createInstanceStorage(base)
+    roots.push(root)
+    return createInstanceStore(root)
+  }
+
+  it('keeps the counter as the { count, time } unstorage reads, under the key it writes', async () => {
+    const root = createInstanceStorage(base)
+    roots.push(root)
+    const store = createInstanceStore(root)
+    const shield = prefixStorage(root, 'shield')
+    // A prefix unstorage has to normalize, so a wrong key mapping shows
+    const key = createKey({ ipAddress: '2001:db8::1', path: '/api/login', route: '/api', storageKeyPrefix: 'app//one/' })
+    // A real 13-digit time: the script sets expiries on the Redis clock
+    const now = Date.now()
+    const limit = { max: 2, duration: 60, ban: 300 }
+
+    expect(await store.hitCounter(key, limit, now))
+      .toEqual({ count: 1, time: now, newWindow: true, exceeded: false })
+    expect(await store.hitCounter(key, limit, now + 1000))
+      .toEqual({ count: 2, time: now, newWindow: false, exceeded: false })
+    expect(await shield.getItem(key)).toEqual({ count: 2, time: now })
+
+    // A counter the plain store wrote is picked up where it left off
+    await shield.setItem(key, { count: 1, time: now + 5000 })
+    expect(await store.hitCounter(key, limit, now + 6000))
+      .toEqual({ count: 2, time: now + 5000, newWindow: false, exceeded: false })
+  })
+
+  it('lets exactly max of 100 parallel requests spread over two instances through', async () => {
+    const stores = [instance(), instance()]
+
+    const results = await Promise.all(
+      Array.from({ length: 100 }, (_, i) =>
+        guardRequest(fakeEvent(), stores[i % 2]!, request, config)),
+    )
+
+    expect(results.filter(r => r === undefined)).toHaveLength(5)
+
+    // The burst is over, and both instances see the Ban
+    for (const store of stores) {
+      expect(await guardRequest(fakeEvent(), store, request, config)).toBeDefined()
+    }
+  })
+})

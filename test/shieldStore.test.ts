@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { createStorage, type Storage } from 'unstorage'
 import { createShieldStore, type ShieldStore } from '../src/runtime/server/utils/shieldStore'
 
-const limit = { max: 2, duration: 10 }
+const limit = { max: 2, duration: 10, ban: 60 }
 
 describe('shield store', () => {
   let storage: Storage

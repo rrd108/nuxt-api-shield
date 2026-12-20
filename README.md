@@ -255,16 +255,18 @@ Any [unstorage driver](https://unstorage.unjs.io/drivers) works. Which one to pi
 | | `memory` / `fs` | Redis |
 |---|---|---|
 | Several server instances | Each instance counts on its own, so the real limit is `max` × instances. | One shared count. |
-| Many requests at once | Requests for the same counter are handled one at a time inside the server process, so a burst from one IP gets exactly `max` requests through per Route rule. | The same within each instance. Across instances the shield still reads the count, then writes it back in a separate round trip, so parallel requests that land on different instances can all get through. Redis is not atomic here either. |
-| Cleanup | The cleanup tasks list every key, which gets slow with a lot of data. | Same tasks, but Redis handles large key sets much better. |
+| Many requests at once | Requests for the same counter are handled one at a time inside the server process, so a burst from one IP gets exactly `max` requests through per Route rule. | Each request is counted by one atomic Lua script in Redis, so a burst gets exactly `max` requests through per Route rule even when it is spread over several instances. Redis Cluster works too: the script touches only the counter's key. |
+| Cleanup | The cleanup tasks list every key, which gets slow with a lot of data. | Counters expire by themselves once their window (or the ban that ended it) is over. The cleanup tasks still work, and Redis handles large key sets much better. |
 
 `memory` and `fs` are fine for development and a single, low-traffic server. For anything else use Redis ([driver options](https://unstorage.unjs.io/drivers/redis)).
+
+The shield finds out by itself that the `shield` storage is on unstorage's `redis` driver; there is nothing extra to configure. Other Redis-like drivers (Upstash, Vercel KV ...) count like `memory` / `fs`. It needs the Redis server to allow Lua scripts (`EVAL`), which every standard Redis and Valkey does.
 
 ### What is stored
 
 | Key | Value |
 |---|---|
-| `ip:<hash>-<ip>` | `{ count, time }`: requests in the current window and when the window started |
+| `ip:<hash>-<ip>` | `{ count, time }`: requests in the current window and when the window started. On Redis, a counter that went over the limit also has `bannedUntil`, the time its ban ends, so other instances turn the IP away even before they see the `ban:` key. |
 | `ban:<ip>` | the time the ban ends, in milliseconds |
 
 `<hash>` is 32 hex characters derived from the matched Route rule and the request path, so a path can never change the shape of a key. The `:` in IPv6 addresses is stored as `_`.
