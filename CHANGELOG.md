@@ -1,5 +1,34 @@
 # Changelog
 
+## v2.1.0
+
+[compare changes](https://github.com/rrd108/nuxt-api-shield/compare/v2.0.1...v2.1.0)
+
+### 🚀 Enhancements
+
+- Count atomically on Redis so instances cannot race past the limit ([4fd321d](https://github.com/rrd108/nuxt-api-shield/commit/4fd321d))
+
+### 🩹 Fixes
+
+- Serialize requests per counter so bursts cannot bypass the limit ([3fa830b](https://github.com/rrd108/nuxt-api-shield/commit/3fa830b))
+- Expire counters and bans with storage TTLs ([da2491a](https://github.com/rrd108/nuxt-api-shield/commit/da2491a))
+- Shield the exact /api path and reject a plain '/' Route rule ([63f068f](https://github.com/rrd108/nuxt-api-shield/commit/63f068f))
+- Keep the later end time when writing a Ban ([9a1f313](https://github.com/rrd108/nuxt-api-shield/commit/9a1f313))
+- Keep the log buffer bounded when the log directory cannot be created ([f85e35c](https://github.com/rrd108/nuxt-api-shield/commit/f85e35c))
+- Stop path changes from resetting the rate-limit counter ([b486b94](https://github.com/rrd108/nuxt-api-shield/commit/b486b94))
+
+### 💅 Refactors
+
+- Route counter and ban storage through one store interface ([72609ed](https://github.com/rrd108/nuxt-api-shield/commit/72609ed))
+
+### 📖 Documentation
+
+- Move the v2.0.1 breaking-change notes into its changelog section ([f048231](https://github.com/rrd108/nuxt-api-shield/commit/f048231))
+
+### ❤️ Contributors
+
+- Rrd108 ([@rrd108](https://github.com/rrd108))
+
 ### ⚠️ Upgrade notes
 
 - **Changing the request path no longer resets the counter** ([#199](https://github.com/rrd108/nuxt-api-shield/issues/199)). A string Route rule such as `'/api/auth'` used to give every path below it its own counter, so a client could send each request to a new path and never be limited. Now every path a rule matches shares one counter per IP, as wildcard rules already did. If your `routes` list has a prefix such as `'/api'` that covers several busy endpoints, its `max` now applies to all of them together: raise it, or add rules for the endpoints that need their own limit.
