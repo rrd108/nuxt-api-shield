@@ -1,7 +1,6 @@
 import type { H3Event } from 'h3'
 import type { ResolvedShieldConfig, LimitConfiguration } from '../../../type'
-import type { Storage } from 'nitropack'
-import type { RateLimit } from '../types/RateLimit'
+import type { ShieldStore } from './shieldStore'
 import shieldLog, { shieldLogBan } from './shieldLog'
 
 export const setRateLimitHeaders = (
@@ -17,7 +16,7 @@ export const setRateLimitHeaders = (
 
 export const handleRateLimit = async (
   event: H3Event,
-  shieldStorage: Storage,
+  store: ShieldStore,
   ipKey: string,
   banKey: string,
   requestIP: string,
@@ -25,42 +24,26 @@ export const handleRateLimit = async (
   routeLimit: LimitConfiguration,
   config: ResolvedShieldConfig,
 ) => {
-  const rateLimitState = await shieldStorage.getItem(ipKey) as RateLimit | null
   const now = Date.now()
+  const hit = await store.hitCounter(ipKey, routeLimit, now)
 
-  // Check if a new request is outside the duration window
-  if (!rateLimitState || (now - rateLimitState.time) / 1000 >= routeLimit.duration) {
+  // First request of a new duration window
+  if (hit.newWindow) {
     const reset = Math.ceil((now + routeLimit.duration * 1000) / 1000)
     setRateLimitHeaders(event, routeLimit.max, routeLimit.max - 1, reset)
-    await shieldStorage.setItem(ipKey, {
-      count: 1,
-      time: now,
-    })
     return
   }
 
-  // Increment the counter for a request within the duration
-  const newCount = rateLimitState.count + 1
-  const updatedState = {
-    count: newCount,
-    time: rateLimitState.time,
-  }
+  shieldLog({ count: hit.count, time: hit.time }, requestIP, url, config.log)
 
-  shieldLog(updatedState, requestIP, url, config.log)
-
-  const windowEnd = rateLimitState.time + routeLimit.duration * 1000
+  const windowEnd = hit.time + routeLimit.duration * 1000
   const reset = Math.ceil(windowEnd / 1000)
 
-  // Check if the new count triggers a rate limit
-  if (newCount > routeLimit.max) {
+  // The count went over the limit: Ban the IP
+  if (hit.exceeded) {
     setRateLimitHeaders(event, routeLimit.max, 0, reset)
 
-    const banUntil = now + routeLimit.ban * 1e3
-    await shieldStorage.setItem(banKey, banUntil)
-    await shieldStorage.setItem(ipKey, {
-      count: 1,
-      time: now,
-    })
+    await store.setBan(banKey, now + routeLimit.ban * 1e3)
 
     shieldLogBan(requestIP, url, routeLimit, config.log)
 
@@ -78,7 +61,5 @@ export const handleRateLimit = async (
     return
   }
 
-  // Update the count for the current duration
-  setRateLimitHeaders(event, routeLimit.max, routeLimit.max - newCount, reset)
-  await shieldStorage.setItem(ipKey, updatedState)
+  setRateLimitHeaders(event, routeLimit.max, routeLimit.max - hit.count, reset)
 }

@@ -8,6 +8,11 @@ import { resolveClientIP, warnUnresolvedIP } from '../utils/getClientIP'
 import { normalizePath } from '../utils/normalizePath'
 import { checkBan } from '../utils/ban'
 import { handleRateLimit } from '../utils/rateLimit'
+import { createShieldStore, type ShieldStore } from '../utils/shieldStore'
+
+// One store per process, so state it keeps in memory (such as per-key locks)
+// is shared by all requests.
+let store: ShieldStore | undefined
 
 export default defineEventHandler(async (event) => {
   const config = useRuntimeConfig().nuxtApiShield as ResolvedShieldConfig
@@ -35,7 +40,7 @@ export default defineEventHandler(async (event) => {
     return
   }
 
-  const shieldStorage = useStorage('shield')
+  store ??= createShieldStore(useStorage('shield'))
   const resolved = resolveClientIP(event, config.security)
 
   // Without a client IP every such request would share one counter and one
@@ -57,14 +62,14 @@ export default defineEventHandler(async (event) => {
     storageKeyPrefix: config.storageKeyPrefix,
   })
 
-  const banResult = await checkBan(event, shieldStorage, banKey, config, requestIP, url.toString(), routeLimit)
+  const banResult = await checkBan(event, store, banKey, config, requestIP, url.toString(), routeLimit)
 
   if (banResult === 'banned') {
     return
   }
 
   if (banResult) {
-    await shieldStorage.removeItem(banKey)
+    await store.clearBan(banKey)
   }
 
   // For wildcard patterns, hash the pattern instead of the path so all matching paths share the same counter
@@ -81,7 +86,7 @@ export default defineEventHandler(async (event) => {
 
   await handleRateLimit(
     event,
-    shieldStorage,
+    store,
     ipKey,
     banKey,
     requestIP,

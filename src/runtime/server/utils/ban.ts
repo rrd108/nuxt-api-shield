@@ -1,25 +1,20 @@
 import type { H3Event } from 'h3'
 import type { ResolvedShieldConfig, LimitConfiguration } from '../../../type'
-import type { Storage } from 'nitropack'
+import type { ShieldStore } from './shieldStore'
 import { shieldLogBan } from './shieldLog'
 import { setRateLimitHeaders } from './rateLimit'
 
 export const checkBan = async (
   event: H3Event,
-  shieldStorage: Storage,
+  store: ShieldStore,
   banKey: string,
   config: ResolvedShieldConfig,
   requestIP?: string,
   url?: string,
   routeLimit?: LimitConfiguration,
 ): Promise<boolean | 'banned'> => {
-  const bannedUntilRaw = await shieldStorage.getItem(banKey)
-  if (!bannedUntilRaw) {
-    return false
-  }
-
-  const bannedUntil = typeof bannedUntilRaw === 'number' ? bannedUntilRaw : Number(bannedUntilRaw)
-  if (Number.isNaN(bannedUntil)) {
+  const bannedUntil = await store.getBan(banKey)
+  if (bannedUntil === null) {
     return false
   }
 
