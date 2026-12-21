@@ -5103,9 +5103,9 @@ nth-check@^2.1.1:
     boolbase "^1.0.0"
 
 nuxi@^4.1.0:
-  version "4.1.0"
-  resolved "https://registry.yarnpkg.com/nuxi/-/nuxi-4.1.0.tgz#45bac82800c2b380dcf55a830a7f5c22b0d4ec5a"
-  integrity sha512-i6QZJyQqDF6Pyoe0ttdd5/cwlPx04KGeVws01CY3d378mpjntzGSHyBc8USYLPCqFmIqzqrgEyyA+MvtDapZPg==
+  version "4.2.0"
+  resolved "https://registry.yarnpkg.com/nuxi/-/nuxi-4.2.0.tgz#cb4b14e78bb911159514db97705709c41e7b44ff"
+  integrity sha512-N6O/4WisyjZ52pFEcBxdtazPWvPng8VeFqpmNA1E2myYCqiSoecvjC4cwtjtieys+1zUfC26dWH9xP8Hw6m59g==
 
 nuxt@^4.7.0:
   version "4.7.0"
